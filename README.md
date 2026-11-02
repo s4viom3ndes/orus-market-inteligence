@@ -7,10 +7,21 @@
 > então `gh workflow run collect-market` revive a coleta sem editar nada.
 >
 > O desligamento foi **deliberado, com o pipeline saudável** — não houve falha.
-> No último dia de operação os três datasets monitorados estavam `green`, os 185
-> testes passavam e a série fechou **57 dias de coleta sem intervenção manual**
+> No último dia de operação os três datasets monitorados estavam `green` e os 185
+> testes passavam. A série fechou **57 dias de coleta numa janela de 73**
 > (2026-08-22 → 2026-11-02): 994.696 ofertas-dia, 8.086 produtos de catálogo,
 > 27.858 vendedores, 176 categorias, 37 MB em Parquet no R2.
+>
+> **Os 16 dias ausentes têm uma causa só, e ela não é bug: `timeout-minutes: 60`.**
+> Das 75 execuções do `collect_market`, 57 tiveram sucesso e 18 foram canceladas —
+> todas as canceladas rodaram ~60 min cravados. A duração mediana subiu de 29 min
+> (agosto) para 40 min (outubro) conforme a cobertura cresceu, e a cauda passou a
+> estourar o teto. Nenhuma execução falhou por erro.
+>
+> A causa raiz é arquitetural e está documentada acima: o `concurrency` obrigatório
+> (refresh_token single-use) impede paralelizar as chamadas, e
+> `scripts/custo_infra.py` já quantificava a saída — concorrência 5 cortaria de 28%
+> a 66% do tempo. Quem retomar o projeto começa por aí, não por subir o timeout.
 >
 > Os dados seguem no R2 e os dashboards continuam servindo o histórico congelado.
 > O que ficou pendente está no `ROADMAP.md`.
