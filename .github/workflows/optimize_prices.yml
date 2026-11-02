@@ -1,10 +1,15 @@
 name: optimize-prices
 
+# Projeto encerrado em 2026-11-02. O cron esta comentado de proposito: o
+# pipeline rodou 57 dias sem intervencao e foi parado com todos os datasets
+# verdes, nao por falha. O gatilho manual continua valendo, entao
+# `gh workflow run <nome>` revive o job sem precisar editar este arquivo.
+# (O workflow tambem esta "disabled" na API do GitHub.)
 on:
-  schedule:
-    # 04:00 UTC = 01:00 BRT. Depois do collect_market (03:00) e do
-    # monitor_buy_box (03:30), porque le o snapshot do dia.
-    - cron: "0 4 * * *"
+  # schedule:
+  # # 04:00 UTC = 01:00 BRT. Depois do collect_market (03:00) e do
+  # # monitor_buy_box (03:30), porque le o snapshot do dia.
+  # - cron: "0 4 * * *"
   workflow_dispatch:
     inputs:
       modo:

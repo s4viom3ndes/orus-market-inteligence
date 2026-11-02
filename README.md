@@ -1,5 +1,20 @@
 # Orus — Market Intelligence para Mercado Livre
 
+> ## Projeto encerrado em 2026-11-02
+>
+> Os oito crons do GitHub Actions estão **desabilitados** (na API e com o bloco
+> `schedule:` comentado em cada workflow). O `workflow_dispatch` continua valendo,
+> então `gh workflow run collect-market` revive a coleta sem editar nada.
+>
+> O desligamento foi **deliberado, com o pipeline saudável** — não houve falha.
+> No último dia de operação os três datasets monitorados estavam `green`, os 185
+> testes passavam e a série fechou **57 dias de coleta sem intervenção manual**
+> (2026-08-22 → 2026-11-02): 994.696 ofertas-dia, 8.086 produtos de catálogo,
+> 27.858 vendedores, 176 categorias, 37 MB em Parquet no R2.
+>
+> Os dados seguem no R2 e os dashboards continuam servindo o histórico congelado.
+> O que ficou pendente está no `ROADMAP.md`.
+
 Inteligência de mercado, monitoramento de Buy Box e precificação para vendedores do Mercado Livre. Coleta ofertas concorrentes por categoria, guarda histórico em Parquet no Cloudflare R2, calcula o preço que maximiza lucro esperado e expõe tudo em dashboards Streamlit.
 
 **Este repositório é público.** Nada de credencial, dado de cliente ou pesquisa comercial entra aqui — ver `.gitignore` e a seção [Config de cliente](#config-de-cliente).
@@ -282,7 +297,16 @@ Duas metades independentes, e vale entender a diferença antes de mexer.
 
 **`price_model.py` — probabilidade e margem, funções puras.** Logit condicional com efeito fixo por produto-dia, estimado sobre 181.972 ofertas em 17.075 grupos (`notebooks/01_buy_box_e_margem.ipynb`, coeficientes de 2026-09-12). O efeito fixo cancela na razão, então vale a forma multinomial padrão.
 
-O coeficiente que manda é `titular = 3.4975` — **+96% de preço-sombra**. Quem já tem a buy box cobra quase o dobro de um desafiante e mantém a mesma chance. Por isso a probabilidade depende do *estado*, não só do preço.
+O coeficiente que manda é `titular = 3.4975` — **+96% de preço-sombra** na estimação de 12/09. Quem já tem a buy box cobra quase o dobro de um desafiante e mantém a mesma chance. Por isso a probabilidade depende do *estado*, não só do preço.
+
+> **Ressalva que o encerramento deixa em aberto.** A reestimação de 2026-09-20 no
+> notebook (222.008 ofertas em 16.910 grupos produto-dia) devolve `titular = 3.3190`
+> com elasticidade-preço mais forte (`-6.1070` contra `-5.1939`), e o preço-sombra cai
+> para **+72,2% [68,9%; 75,6%]**. O numerador quase não se moveu — o que mudou foi o
+> denominador: o mercado ficou mais sensível a preço em menos de um mês.
+> **Produção nunca recebeu esses valores**, porque trocar coeficiente muda recomendação
+> de preço e isso exigia uma rodada de validação que o projeto não teve. Qualquer
+> número de preço-sombra citado daqui em diante é o de 20/09, não o hardcoded.
 
 `TARIFAS` (comissão, taxa fixa, limiar e custo de frete) são **defaults plausíveis, não auditados no contrato do cliente**. Ficam isolados num dict pra serem trocados quando o número real aparecer.
 
