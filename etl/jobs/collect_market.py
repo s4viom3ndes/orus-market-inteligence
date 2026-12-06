@@ -200,6 +200,11 @@ def main():
     with track("collect_market") as job:
         job["counts"] = run(categories=cats, dataset=args.dataset,
                             enrich=not args.no_enrich, max_per_cat=args.max_per_cat)
+        # Zero linhas nao e sucesso. Em 06/12/2026 o /products/{id}/items passou
+        # a dar 403 do PolicyAgent em toda chamada e o job saia verde sem gravar
+        # snapshot - um buraco na serie que so apareceria olhando o R2.
+        if job["counts"]["rows"] == 0:
+            raise RuntimeError("coleta terminou com 0 linhas; nenhum snapshot gravado")
 
 
 if __name__ == "__main__":

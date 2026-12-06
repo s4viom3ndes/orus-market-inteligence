@@ -1,10 +1,10 @@
 name: check-data-health
 
-# Reativado em 2026-12-06 junto com o collect-market: o foco agora e a serie
-# historica de mercado por categoria. Os jobs de cliente seguem desligados.
+# Desligado em 2026-12-06: na reativacao so a coleta para o R2 voltou a rodar.
+# `gh workflow enable check-data-health` + descomentar o schedule religam.
 on:
-  schedule:
-    - cron: "0 4 * * *"
+  # schedule:
+  # - cron: "0 4 * * *"
   workflow_dispatch: {}
 
 concurrency:
