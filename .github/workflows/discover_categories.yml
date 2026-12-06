@@ -1,13 +1,10 @@
 name: discover-categories
 
-# Projeto encerrado em 2026-11-02. O cron esta comentado de proposito: o
-# pipeline rodou 57 dias sem intervencao e foi parado com todos os datasets
-# verdes, nao por falha. O gatilho manual continua valendo, entao
-# `gh workflow run <nome>` revive o job sem precisar editar este arquivo.
-# (O workflow tambem esta "disabled" na API do GitHub.)
+# Reativado em 2026-12-06 junto com o collect-market: o foco agora e a serie
+# historica de mercado por categoria. Os jobs de cliente seguem desligados.
 on:
-  # schedule:
-  # - cron: "30 3 * * 1"
+  schedule:
+    - cron: "30 3 * * 1"
   workflow_dispatch:
     inputs:
       max_depth:

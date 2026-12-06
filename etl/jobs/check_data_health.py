@@ -16,10 +16,12 @@ from services.job_status import track
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s | %(message)s")
 log = logging.getLogger("check_data_health")
 
+# So os datasets de mercado geral. reprice_suggestions saiu na reativacao de
+# 2026-12-06: o repricer segue desligado, e vigiar um dataset que ninguem
+# alimenta so gera um alerta red por dia.
 WATCHED_DATASETS = {
     "market_offers": {"max_age_hours": 30},
     "trends": {"max_age_hours": 30},
-    "reprice_suggestions": {"max_age_hours": 30},
 }
 
 ALERT_EMAIL = "savioalexandre202@gmail.com"

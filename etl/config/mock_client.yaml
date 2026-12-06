@@ -1,6 +1,6 @@
 seller:
-  name: "VariedadesSB (mock)"
-  ml_seller_id: 2692951735
+  name: "Loja Demo (mock)"
+  ml_seller_id: null
   contact_email: "savioalexandre202@gmail.com"
   has_full: false
 

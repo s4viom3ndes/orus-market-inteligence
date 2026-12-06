@@ -18,15 +18,16 @@ WEBHOOK_SECRET = os.getenv("ML_WEBHOOK_SECRET", "troque-este-segredo-agora")
 ML_API_BASE = "https://api.mercadolibre.com"
 ML_AUTH_BASE = "https://auth.mercadolivre.com.br"
 
-WATCHLIST_SELLERS: list[int] = [
-    2692951735,
-]
+WATCHLIST_SELLERS: list[int] = []
 
 # A watchlist tem prioridade sobre as folhas descobertas: o que esta aqui e
 # coletado mesmo que o walker de categorias nao chegue la. E o unico jeito de
 # garantir cobertura das categorias onde o cliente realmente vende.
+#
+# Essas nove entraram pela carteira do primeiro cliente. O cliente saiu, mas as
+# categorias ficam: tirar agora cortaria a serie historica delas ao meio.
 WATCHLIST_CATEGORIES: list[str] = [
-    # --- categorias da carteira do cliente ativo ---
+    # --- entraram pela carteira do primeiro cliente ---
     "MLB193633",  # Saca Rolhas e Abridores
     "MLB118026",  # Caixas e Estojos
     "MLB186365",  # Cabides

@@ -1,13 +1,10 @@
 name: check-data-health
 
-# Projeto encerrado em 2026-11-02. O cron esta comentado de proposito: o
-# pipeline rodou 57 dias sem intervencao e foi parado com todos os datasets
-# verdes, nao por falha. O gatilho manual continua valendo, entao
-# `gh workflow run <nome>` revive o job sem precisar editar este arquivo.
-# (O workflow tambem esta "disabled" na API do GitHub.)
+# Reativado em 2026-12-06 junto com o collect-market: o foco agora e a serie
+# historica de mercado por categoria. Os jobs de cliente seguem desligados.
 on:
-  # schedule:
-  # - cron: "0 4 * * *"
+  schedule:
+    - cron: "0 4 * * *"
   workflow_dispatch: {}
 
 concurrency:
@@ -31,7 +28,6 @@ jobs:
       SMTP_USER: ${{ secrets.SMTP_USER }}
       SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
       SMTP_FROM: ${{ secrets.SMTP_FROM }}
-      NOTIFY_EMAILS: ${{ secrets.NOTIFY_EMAILS }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

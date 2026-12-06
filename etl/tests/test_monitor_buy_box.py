@@ -225,7 +225,7 @@ def test_send_entrega_para_todos_no_cabecalho(monkeypatch):
         def login(self, *a): pass
         def send_message(self, msg): enviados.append(msg)
 
-    monkeypatch.setenv("NOTIFY_EMAILS", "yago@x.com")
+    monkeypatch.setenv("NOTIFY_EMAILS", "extra@x.com")
     monkeypatch.setattr(en, "SMTP_USER", "u")
     monkeypatch.setattr(en, "SMTP_PASSWORD", "p")
     monkeypatch.setattr(en.smtplib, "SMTP", _SMTP)
@@ -233,8 +233,8 @@ def test_send_entrega_para_todos_no_cabecalho(monkeypatch):
 
     r = en.send("dono@x.com", "assunto", "<p>x</p>")
     assert r["sent"] is True
-    assert r["to"] == "dono@x.com, yago@x.com"
-    assert enviados[0]["To"] == "dono@x.com, yago@x.com"
+    assert r["to"] == "dono@x.com, extra@x.com"
+    assert enviados[0]["To"] == "dono@x.com, extra@x.com"
 
 
 def test_chave_do_log_usa_so_o_primeiro_destinatario(monkeypatch):
@@ -244,5 +244,5 @@ def test_chave_do_log_usa_so_o_primeiro_destinatario(monkeypatch):
     chaves = []
     monkeypatch.setattr(en, "USE_REMOTE_STORAGE", True)
     monkeypatch.setattr(r2, "upload_bytes", lambda data, key, content_type=None: chaves.append(key))
-    en._log_history({"to": "dono@x.com, yago@x.com", "at": 123, "sent": True})
+    en._log_history({"to": "dono@x.com, extra@x.com", "at": 123, "sent": True})
     assert chaves == ["notification_log/123_dono_at_x.com.json"]
