@@ -1,0 +1,8 @@
+# Dependencias do produto de repricer arquivado em legado/etl. Referencia:
+# o codigo daqui nao roda no lugar (ver legado/README.md).
+-r ../etl/requirements.txt
+numpy>=1.26
+pyyaml>=6.0
+pydantic>=2.7
+schedule>=1.2
+pyarrow>=15.0

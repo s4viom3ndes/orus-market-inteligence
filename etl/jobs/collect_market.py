@@ -6,7 +6,7 @@ from pathlib import Path
 from src.config import PROJECT_ROOT, WATCHLIST_SELLERS, WATCHLIST_CATEGORIES, USE_REMOTE_STORAGE
 from services.ml_client import MLClient
 from services.search import iter_highlights, get_product_safe, iter_product_items, normalize_offer
-from services.enrichment import get_visits_for, get_reviews_summary, get_questions_count, get_seller_info
+from services.enrichment import get_questions_count, get_seller_info
 from services.job_status import track
 from services import category_names
 from services import highlights_tracker
@@ -114,13 +114,6 @@ def run(categories: list[str], dataset: str, enrich: bool = True, max_per_cat: i
                 for offer in offers:
                     cat_offers.append((product, offer, ptype))
 
-            visits_map = {}
-            if enrich and cat_offers:
-                winner_item_ids = [o["item_id"] for _, o, _ in cat_offers
-                                   if o.get("_rank") == 0 and o.get("item_id")]
-                visits_map = get_visits_for(winner_item_ids, client)
-
-            reviews_cache: dict[str, dict] = {}
             questions_cache: dict[str, int | None] = {}
 
             for product, offer, ptype in cat_offers:
@@ -128,13 +121,10 @@ def run(categories: list[str], dataset: str, enrich: bool = True, max_per_cat: i
                 pid_key = product.get("id")
                 sid = offer.get("seller_id")
 
-                reviews = None
                 questions = None
                 if enrich and pid_key:
-                    if pid_key not in reviews_cache:
-                        reviews_cache[pid_key] = get_reviews_summary(iid, client)
+                    if pid_key not in questions_cache:
                         questions_cache[pid_key] = get_questions_count(iid, client)
-                    reviews = reviews_cache[pid_key]
                     questions = questions_cache[pid_key]
 
                 sinfo = None
@@ -146,9 +136,6 @@ def run(categories: list[str], dataset: str, enrich: bool = True, max_per_cat: i
                 row = normalize_offer(
                     product, offer, captured_at,
                     watchlist_sellers=watch, category_id=cat_id,
-                    visits_30d=visits_map.get(iid),
-                    reviews_count=(reviews or {}).get("count"),
-                    reviews_avg=(reviews or {}).get("avg_rating"),
                     questions_count=questions,
                     product_type=ptype,
                     seller_info=sinfo,
@@ -192,7 +179,7 @@ def main():
     p = argparse.ArgumentParser(description="Coleta bestsellers do ML + ofertas + enrichment consumidor")
     p.add_argument("--categories", nargs="+", help="IDs de categorias (default: folhas descobertas)")
     p.add_argument("--dataset", default="market_offers")
-    p.add_argument("--no-enrich", action="store_true", help="pula visits/reviews/questions")
+    p.add_argument("--no-enrich", action="store_true", help="pula questions e reputacao de seller")
     p.add_argument("--max-per-cat", type=int, help="limita N produtos por categoria")
     args = p.parse_args()
 

@@ -1,253 +1,185 @@
 # Orus
 
-Ferramenta de market intelligence + repricer para sellers do Mercado Livre.
-Repositorio **publico** — nada de dado de cliente, credencial ou pesquisa comercial aqui dentro.
+Pipeline de dados de mercado do Mercado Livre: coleta diária dos mais vendidos por
+categoria e de todas as ofertas concorrentes, bruto em Parquet no R2, modelado em
+esquema estrela no D1. O consumidor previsto é um workflow de agentes de IA lendo
+o D1.
 
-## O que o produto faz hoje
+Repositório **público**: nada de dado de cliente, credencial ou pesquisa comercial
+aqui dentro.
 
-1. **Coleta de mercado** — bestsellers de ~214 categorias e todas as ofertas concorrentes de cada um, com enrichment de consumidor (visits/reviews/questions) e de vendedor (reputacao). Vai pra Parquet no R2.
-2. **Monitor de Buy Box** — acompanha os SKUs do cliente contra o mercado, detecta mudanca de estado, manda email.
-3. **Preco otimo por SKU** — maximiza `P(buy box) x margem` usando um logit estimado nos proprios dados, nao regra de bolso. Roda todo dia, manda email quando ha recomendacao acionavel.
-4. **Dashboards** — um pro cliente, um pra ops.
+O foco é arquitetura de ETL. O produto de repricer (monitor de buy box, modelo de
+preço, MDP, painel do cliente) foi desligado em 02/11/2026 e está em `legado/`.
+Não evoluir esse código. A tag `produto-repricer-v1` guarda o estado em que ele
+rodava inteiro.
 
-O repricer e `suggest_only`. Nada altera preco no ML sozinho.
+**Plano gratuito é requisito.** Todo desenho tem que caber no free tier de GitHub
+Actions, R2 e D1. Antes de propor algo, conferir os limites atuais na documentação
+e medir o volume real contra eles.
 
 ## Stack
 
-- Python 3.12 (o CI fixa 3.12; local tambem roda no conda base)
-- polars + pyarrow (Parquet), numpy (OLS/MDP)
-- httpx (cliente HTTP), pydantic (models), PyYAML (config)
-- boto3 → Cloudflare R2 (S3-compat)
-- FastAPI + uvicorn — so pro OAuth callback e webhook
-- Streamlit — dashboards (Streamlit Cloud)
-- GitHub Actions — todo o agendamento
-- Cloudflare Tunnel (`cloudflared`) pra expor o webhook local em https
+- Python 3.12, com cwd sempre em `etl/` (imports relativos a essa pasta)
+- polars (Parquet sem pyarrow), httpx, boto3 → R2, sqlite3/REST → D1
+- GitHub Actions para todo o agendamento
+- FastAPI + uvicorn só para reautorizar o OAuth (`requirements-oauth.txt`)
+- Streamlit no `admin/` (painel de operação)
 
 ## Estrutura
 
-Tudo do backend vive sob `etl/`. Os imports sao relativos a `etl/`, entao **todo `python -m jobs.x` roda com cwd em `etl/`** — e os workflows fazem isso via `working-directory: etl`.
-
 ```
 etl/
-  src/
-    config.py          .env, WATCHLIST_CATEGORIES/SELLERS, flag USE_REMOTE_STORAGE
-    webhook.py         FastAPI: /health, /webhook/ml/{secret}, /oauth/start, /oauth/callback
+  jobs/
+    collect_market.py       bestsellers + ofertas + reputacao de seller -> R2
+    collect_trends.py       buscas em alta -> R2
+    discover_categories.py  categorias-folha -> state/leaves.json
+    load_d1.py              R2 -> D1, cronologico, com orcamento de escrita
+    check_data_health.py    idade/saude dos datasets, email se red (workflow desligado)
+    test_email.py           CLI para testar SMTP
   services/
-    ml_client.py       HTTP com auto-refresh de token por expires_at
-    token_store.py     tokens.json local + espelho em state/tokens.json no R2
-    search.py          iter_highlights, iter_product_items, normalize_offer, get_product_safe
-    categories.py      walker da arvore por max_depth
-    category_names.py  cache {cat_id: {name, path}} em state/category_names.json
-    enrichment.py      visits/reviews/questions por item + reputacao por seller
-    d1_loader.py       snapshot do R2 -> tabelas do D1, com orcamento de escrita
-    highlights_tracker.py  registra categorias sem ranking, sem podar nenhuma
-    buy_box_monitor.py     avalia SKU vs snapshot, com fallback live
-    repricer.py        regras deterministicas v1 + simulador
-    price_model.py     logit da buy box + margem/break-even (funcoes puras)
-    price_optimizer.py argmax de lucro esperado; estatico ou MDP
-    market_insights.py OLS pooled dos fatores de buy box (uso interno, pitch)
-    client_config.py   config de cliente vinda do R2
-    client_history.py  1 linha por SKU por dia, pra serie temporal
-    data_health.py     metricas green/yellow/red por dataset
-    job_status.py      context manager track() pra observabilidade
-    email_notifier.py  SMTP + destinatarios extras via NOTIFY_EMAILS
-  jobs/                um modulo por workflow (ver tabela abaixo)
+    ml_client.py            HTTP com auto-refresh de token por expires_at
+    token_store.py          tokens.json local + espelho em state/tokens.json no R2
+    search.py               iter_highlights, iter_product_items, normalize_offer
+    categories.py           walker da arvore por max_depth
+    category_names.py       cache {cat_id: {name, path}}
+    enrichment.py           questions por produto + reputacao por seller
+    highlights_tracker.py   registra categorias sem ranking, sem podar
+    data_health.py          metricas green/yellow/red por dataset
+    job_status.py           context manager track() -> state/job_status/
+    d1_loader.py            snapshot -> tabelas do D1, escritas calculadas antes
+    email_notifier.py       SMTP + destinatarios extras via NOTIFY_EMAILS
   storage/
-    parquet_writer.py  write_snapshot: local ou R2 conforme USE_REMOTE_STORAGE
-    r2.py              cliente boto3
-    d1.py              Cloudflare D1: API REST ou SQLite local, mesma interface
+    r2.py                   cliente boto3
+    parquet_writer.py       write_snapshot (particao em horario de Sao Paulo)
+    d1.py                   D1 via REST ou SQLite local, mesma interface
   d1/
-    migrations/        schema do D1 (estrela: offer_daily, product_daily, dimensoes)
-    README.md          diagrama, modelagem, numeros medidos, consultas
-  models/              User, MLAccount/MLTokens, MyListing/OfferSnapshot/BuyBoxEvent, product
-  scripts/
-    custo_infra.py     custo de operar N clientes de hora em hora (numeros medidos)
-    market_insights.py roda o OLS sob demanda
-  config/mock_client.yaml   4 SKUs fake atrelados a catalog_product_ids reais
-  tests/               172 testes; roda em cada push/PR
-
-dashboard/   Streamlit do cliente: app.py + 5 paginas (Mercado, Buy Box, Repricer, Trends, Historico)
-admin/       Streamlit de ops: app.py + 5 paginas (Runs, Snapshots, Config, Notificacoes, Data Health)
-auth/        scaffold multi-tenant (SQLite + passlib + itsdangerous). NAO esta ligado em nada ainda
-notebooks/   analise exploratoria; 01_buy_box_e_margem.ipynb e de onde saem os coeficientes
-docs/        material de produto/negocio — gitignored, fica so local
+    migrations/             schema do D1
+    README.md               diagrama, modelagem, numeros medidos, consultas
+  src/
+    config.py               .env da raiz, WATCHLIST_CATEGORIES, USE_REMOTE_STORAGE
+    webhook.py              FastAPI: /oauth/start, /oauth/callback, /webhook/ml/{secret}
+  tests/
+  requirements.txt          so o pipeline
+  requirements-oauth.txt    + fastapi/uvicorn
+admin/                      Streamlit de ops: runs, snapshots, config, notificacoes, data health
+legado/                     produto de repricer arquivado (ver legado/README.md)
 ```
 
-## GitHub Actions
+## Workflows
 
-Oito workflows. A ordem importa: quase tudo le o snapshot que o `collect_market` escreve.
+| cron (UTC) | workflow | estado |
+|---|---|---|
+| `0 3 * * *` | collect-market | ativo; timeout 120 min |
+| `15 3 * * *` | collect-trends | ativo |
+| `30 3 * * 1` | discover-categories | ativo |
+| `30 5 * * *` | load-d1 | ativo; orcamento 90 mil escritas |
+| `0 4 * * *` | check-data-health | desligado (cron comentado + disabled na API) |
+| push/PR | tests | ativo |
 
-| cron (UTC) | workflow | duracao | o que faz |
-|---|---|---|---|
-| `0 3 * * *` | collect-market | ~33 min | ofertas + enrichment, `--max-per-cat 10` |
-| `15 3 * * *` | collect-trends | ~2 min | trending searches do site |
-| `30 3 * * *` | monitor-buy-box | ~2 min | estado dos SKUs, email na mudanca |
-| `30 3 * * 1` | discover-categories | — | atualiza `state/leaves.json`, `--max-depth 2` |
-| `45 3 * * *` | repricer | ~2 min | sugestoes por regra → `reprice_suggestions/` |
-| `0 4 * * *` | optimize-prices | ~5 min | preco otimo por MDP → `price_optimizer/` + email |
-| `0 4 * * *` | check-data-health | ~2 min | saude dos datasets → `state/data_health/` |
-| `15 4 * * *` | track-client-history | ~2 min | serie diaria por SKU → `buy_box_history/` |
+Todo workflow que toca o token do ML usa `concurrency: <nome>` com
+`cancel-in-progress: false`: o **refresh_token e single-use**, e dois runs
+renovando ao mesmo tempo quebram um ao outro. O `load-d1` nao toca no token.
 
-Mais o `tests.yml`, que roda em push e PR (sem cron).
+Secrets: `ML_APP_ID`, `ML_CLIENT_SECRET`, `ML_REDIRECT_URI`, `ML_WEBHOOK_SECRET`,
+`R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`,
+`D1_API_TOKEN`, `D1_ACCOUNT_ID`, `D1_DATABASE_ID`, e `SMTP_*`/`NOTIFY_EMAILS` para
+o health check.
 
-Todos usam `concurrency: <nome>` com `cancel-in-progress: false`. O motivo e o mesmo em todos: **refresh_token do ML e single-use**, entao dois runs simultaneos renovando token quebram um ao outro.
+## Camadas de dado
 
-Secrets necessarios (Settings > Secrets and variables > Actions):
-`ML_APP_ID`, `ML_CLIENT_SECRET`, `ML_REDIRECT_URI`, `ML_WEBHOOK_SECRET`, `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `SMTP_*`, `NOTIFY_EMAILS`.
+O Parquet no R2 e o bruto e nunca e reescrito. O D1 e derivado: da para apagar e
+recarregar do R2, porque a carga e idempotente (`ON CONFLICT DO NOTHING`) e
+`load_run` guarda o snapshot de origem de cada dia.
 
-`NOTIFY_EMAILS` (lista separada por virgula) existe porque o repo e publico e email de terceiro nao pode ficar versionado. `email_notifier.destinatarios()` le a env a cada chamada, nao no import — trocar o secret nao exige reiniciar nada.
+D1 gratuito: 100 mil linhas escritas/dia, 5 milhoes lidas, 500 MB por banco, e
+**desde 01/09/2026 a query falha ao estourar**, ate 00:00 UTC. Indice conta como
+escrita extra. Daí: o loader calcula as escritas antes de gravar e para quando o
+orcamento acaba; fato `WITHOUT ROWID` sem indice secundario; preco em centavos,
+data `yyyymmdd`, enum em lookup. A carga e estritamente cronologica porque a
+reputacao de seller e SCD2. Detalhe em `etl/d1/README.md`.
 
-## Modelo de preco
-
-Essa e a parte que vale mais atencao, e ela tem duas metades independentes.
-
-**`price_model.py` — probabilidade e margem, funcoes puras.**
-Logit condicional com efeito fixo por produto-dia, estimado sobre 181.972 ofertas em 17.075 grupos (`notebooks/01_buy_box_e_margem.ipynb`, coeficientes de 2026-09-12). O efeito fixo cancela na razao, entao `P(vence) = exp(V) / (exp(V) + soma exp(V_rival))`.
-
-O coeficiente dominante e `titular = 3.4975` — **+96% de preco-sombra**. Quem ja tem a buy box cobra quase o dobro de um desafiante e mantem a mesma chance. Por isso a probabilidade depende do *estado*, nao so do preco.
-
-`TARIFAS` (comissao, taxa fixa, limiar e custo de frete) sao **defaults plausiveis, nao auditados no contrato do cliente**. Estao isolados num dict justamente pra serem trocados quando o numero real aparecer. Se alguem citar esses valores num material pro cliente, tem que vir com a ressalva.
-
-**`price_optimizer.py` — a decisao.**
-Maximiza `P(buy box) x margem`, nao a chance de ganhar. Ganhar buy box e trivial (basta cobrar pouco); o que tem maximo interior e o produto dos dois.
-
-- modo `estatico`: argmax do lucro esperado de hoje.
-- modo `sequencial` (default): politica de um MDP sobre o estado (titular?, preco vigente), value iteration com γ=0.97. Existe por causa do +96%: conquistar a buy box e investimento amortizado sobre ~7,7 dias de posse.
-
-A consequencia pratica e que **titular e desafiante recebem recomendacoes opostas no mesmo mercado** — o desafiante desce o preco, o titular sobe. Isso e o modelo funcionando, nao bug.
-
-Volume de vendas nao entra: multiplica os dois lados do argmax e some. Conveniente, porque volume por SKU e justamente o dado que nao temos.
-
-Status possiveis: `hold`, `suggest_change`, `locked` (faixa da rodada nao alcanca), `inviavel` (break-even acima do teto — decisao e de compra, nao de preco), `sem_custo`, `sem_mercado`, `no_data`.
-
-**`market_insights.py`** e coisa separada: OLS pooled com dummy de categoria, ferramenta interna pro pitch. Usa OLS e nao logistica de proposito — o coeficiente sai em pontos percentuais e vira frase pra humano sem converter odds ratio. Gera avisos automaticos quando R² e baixo ou a regra obs/parametro e violada. **Nao mandar esse texto direto pro cliente sem revisar.**
+Token do D1 e de conta (`cfat_`): `/user/tokens/verify` recusa, use
+`/accounts/{id}/tokens/verify`.
 
 ## Descobertas da API do ML
 
-- `/sites/MLB/search` foi **restringido** (403). Nao usar pra mercado geral.
-- `/products/search` devolve produtos "filho" sem PDP e sem `/items` (404). Nao serve pra buy box.
-- **Caminho que funciona**: `/highlights/{site}/category/{cat_id}` → bestsellers, dai `/products/{id}/items` → todas as ofertas concorrentes.
-- `buy_box_winner` no `/products/{id}` vem `null` na maioria dos casos. Ranking real e a ordem em `/products/{id}/items` (posicao 0 = vencedor). No snapshot, `rank == 0` bate 100% com `is_buy_box_winner`.
-- `/highlights` devolve dois tipos: `PRODUCT` (catalogo, disputa buy box) e `USER_PRODUCT` (anuncio proprio do seller, sem concorrente na pagina). **Os dois sao coletados** — ignorar `USER_PRODUCT` custava caro: na varredura de 12/09/2026, 759 entradas eram anuncio proprio, e sao justamente sellers que fogem do catalogo por diferenciacao. Mas quem otimiza preco **filtra por `product_type == "PRODUCT"`**, porque num anuncio proprio nao ha buy box e a probabilidade do modelo nao significa nada.
-- 43 das 214 categorias dao 404 em `/highlights` toda run. **Nao podar**: o conjunto tem rotatividade medida (MLB455298 dava 404 em 24/08 e voltou em 10/09) e inclui sazonais de Natal. `highlights_tracker` so registra quem esta fora e quem voltou.
-- `/visits/items` aceita **1 ID por chamada** (mudanca recente do ML). Por isso o enrichment de visits so roda no vencedor.
-- `reviews_count`, `reviews_avg_rating` e `questions_count` sao atributos do **produto**, iguais pra todo concorrente do mesmo anuncio. Nao explicam por que um seller especifico ganha. Quem diferencia e a reputacao por **seller** (`seller_power_status`, `seller_ratings_negative`), adicionada em 27/08 — snapshots anteriores nao tem essas colunas, entao todo uso delas e condicional.
-- ~0,03% das ofertas tem preco absurdo (um item de R$27 com concorrente a R$399.900.000,00). Nunca sao vencedoras, mas contaminam qualquer estatistica de preco relativo. `market_insights.remove_price_outliers` corta acima de 20x a mediana do produto. **Qualquer estrategia que leia "menor preco do concorrente" direto do snapshot precisa desse guard rail.**
-- Endpoints de outros sellers (`/users/{id}/items/search`, `/items/{id}` alheio) dao 403. Categoria do cliente so via `/sites/MLB/domain_discovery/search`.
-- Autorizacao offline (`refresh_token`) precisa ser habilitada **explicitamente** no painel do app. Sem isso o access_token expira em 6h e quebra tudo.
-- 403 `PA_UNAUTHORIZED_RESULT_FROM_POLICIES` (PolicyAgent) aparece quando IP/app/token esta em estado ruim, mesmo em endpoint publico. Solucao: app novo + esperar.
+- `/sites/MLB/search` foi **restringido** (403). Nao usar.
+- `/products/search` devolve produtos "filho" sem PDP e sem `/items` (404).
+- **Caminho que funciona**: `/highlights/{site}/category/{cat_id}` → bestsellers,
+  dai `/products/{id}/items` → todas as ofertas. Posicao 0 = vencedor da buy box
+  (`buy_box_winner` no `/products/{id}` vem `null` quase sempre).
+- `/highlights` devolve `PRODUCT` e `USER_PRODUCT` (anuncio proprio, sem
+  concorrente). Os dois sao coletados.
+- Parte das categorias da 404 em `/highlights` a cada run, com rotatividade
+  medida e sazonais de Natal. **Nao podar**: `highlights_tracker` so registra.
+- `/visits/items` e `/reviews/item/{id}` dao 403 desde outubro/2026 e sairam da
+  coleta em 12/2026. As colunas seguem no snapshot, nulas.
+- `reviews_*` e `questions_count` sao do **produto**, iguais para todo concorrente.
+  Quem diferencia vendedor e a reputacao por seller (desde 27/08; snapshots
+  anteriores nao tem as colunas).
+- ~0,03% das ofertas tem preco absurdo (R$27 contra R$399.900.000). Qualquer
+  estatistica de preco relativo precisa cortar acima de 20x a mediana do produto.
+- O mesmo produto pode vir de duas categorias no mesmo snapshot, com as ofertas
+  repetidas. Deduplicar por (produto, anuncio) antes de contar.
+- Endpoints de outros sellers (`/users/{id}/items/search`, `/items/{id}` alheio)
+  dao 403.
+- Autorizacao offline (`refresh_token`) tem que ser habilitada **explicitamente**
+  no painel do app. Sem isso o token expira em 6h.
+- 403 `PA_UNAUTHORIZED_RESULT_FROM_POLICIES` (PolicyAgent) aparece quando
+  IP/app/token esta em estado ruim. Em 06/12/2026 pegou todo `/products/{id}/items`
+  (Actions, IP residencial e sem token) enquanto o resto respondia 200. Saida: app
+  novo + esperar.
 
 ## Fluxo de token
 
-`tokens.json` guarda `access_token`, `refresh_token`, `expires_at`. `ml_client.get_access_token()` checa expiracao com margem de 5 min e renova via `/oauth/token` grant `refresh_token`.
-
-**Refresh_token e single-use** — o refresh devolve um par novo que substitui o antigo. Daí o `concurrency` em todos os workflows, e daí o espelho em `state/tokens.json` no R2: o Actions nao tem storage persistente entre runs, entao o R2 e a fonte de verdade na pratica. `token_store` sempre grava local tambem.
-
-## Config de cliente
-
-Vive em `state/clients/{nome}.yaml` **no R2**, nao no git — o repo e publico e config de cliente carrega carteira, precos e o mapeamento de catalogos concorrentes, que e resultado da nossa analise.
-
-```python
-from services import client_config
-client_config.push("nome-do-cliente")   # sobe o local pro R2 (e assim que um cliente novo entra)
-cfg = client_config.load("nome-do-cliente")
-client_config.listar()
-```
-
-Precedencia: R2 primeiro, `etl/config/client_{nome}.yaml` como fallback de desenvolvimento (esse caminho esta no `.gitignore`).
-
-Sem `--cliente`, os jobs caem no `mock_client.yaml`, que fica versionado e serve pra demo.
+`tokens.json` guarda `access_token`, `refresh_token`, `expires_at`.
+`ml_client.get_access_token()` renova com margem de 5 min via `/oauth/token`. Como
+o Actions nao tem disco persistente, `state/tokens.json` no R2 e a fonte de verdade
+na pratica; `token_store` grava local tambem.
 
 ## Rodando localmente
 
-Sempre com cwd em `etl/`:
-
 ```
 cd etl
-
+pip install -r requirements.txt
 python -m jobs.collect_market --max-per-cat 10
-python -m jobs.discover_categories --max-depth 2
 python -m jobs.collect_trends
-python -m jobs.monitor_buy_box
-python -m jobs.run_repricer
-python -m jobs.optimize_prices --modo sequencial --sem-email
-python -m jobs.track_client_history
-python -m jobs.check_data_health
-python -m jobs.scheduler --every-minutes 60 --run-now   # loop de dev
-
-python -m pytest -q          # precisa de `pip install -r requirements.txt` antes
-python scripts/custo_infra.py
-python scripts/market_insights.py
+python -m jobs.discover_categories --max-depth 2
+python -m jobs.load_d1 --orcamento 90000          # --local <arquivo.sqlite> para testar
+python -m pytest -q
 ```
 
-Webhook / OAuth (so quando for reautorizar ou testar notificacao do ML):
+Rodar um job localmente com as credenciais do R2 no `.env` grava
+`state/job_status/` no R2 (o `track()` nao distingue local de producao).
+
+Reautorizar no ML: `pip install -r requirements-oauth.txt`, depois
+`uvicorn src.webhook:app --port 8000` em `etl/` e `cloudflared tunnel --url
+http://localhost:8000` em outro terminal.
+
+## Datasets
 
 ```
-# terminal 1
-cd etl && uvicorn src.webhook:app --host 0.0.0.0 --port 8000 --reload
-# terminal 2
-cloudflared tunnel --url http://localhost:8000
+R2
+  market_offers/date=YYYY-MM-DD/snapshot-<epoch>.parquet   1 linha = oferta (categoria x produto x seller)
+  trends/date=.../snapshot-*.parquet
+  state/tokens.json, leaves.json, highlights_404.json, category_names.json
+  state/job_status/<job>_latest.json + history/
+  state/data_health/
+  reprice_suggestions/, price_optimizer/, buy_box_history/, state/clients/   (legado, congelados)
+
+D1 (orus-market)
+  offer_daily, product_daily, product_category_daily, item, product, seller,
+  seller_status (SCD2), category, enum_value, load_run
 ```
-
-Dashboards:
-
-```
-cd dashboard && streamlit run app.py
-cd admin && streamlit run app.py
-```
-
-## D1 (camada estruturada)
-
-O Parquet no R2 e o bruto; o D1 e o modelo em cima dele, carregado por `jobs.load_d1` (workflow `load-d1`, 05:30 UTC). Plano gratuito: 100 mil escritas/dia e a query **falha** ao estourar, entao o loader calcula as escritas antes e para quando o orcamento acaba. Ordem estritamente cronologica (reputacao de seller e SCD2). Desenho e decisoes em `etl/d1/README.md`.
-
-Secrets: `D1_API_TOKEN` (D1:Edit), `D1_ACCOUNT_ID` e `D1_DATABASE_ID`.
-
-## Datasets no R2
-
-```
-market_offers/date=YYYY-MM-DD/snapshot-<epoch>.parquet    1 linha = oferta (produto x seller)
-trends/date=.../snapshot-*.parquet                        keyword, rank, scope
-reprice_suggestions/date=.../snapshot-*.parquet           sugestao por regra
-price_optimizer/date=.../snapshot-*.parquet               preco otimo do MDP
-buy_box_history/date=.../snapshot-*.parquet               1 linha por SKU por dia
-
-state/tokens.json               OAuth (fonte de verdade pro Actions)
-state/leaves.json               categorias-folha descobertas
-state/clients/{nome}.yaml       config de cliente
-state/mock_client.yaml          copia do mock pro dashboard ler
-state/buy_box_state.json        estado anterior do monitor
-state/highlights_404.json       categorias sem ranking + ha quantas runs
-state/category_names.json       cache de nome/path por categoria
-state/job_status/<job>_latest.json  + history/
-state/data_health/<dataset>_latest.json + history/ + _summary_latest.json
-notification_log/<epoch>_<email>.json   auditoria de envio de email
-```
-
-## Como descobrir category_id de um produto do cliente
-
-Nao ha endpoint publico que liste categorias de outro seller. Fluxo manual:
-
-1. Cliente manda a URL do produto.
-2. `GET /sites/MLB/domain_discovery/search?q=<nome do produto>&limit=3` → devolve `category_id` predito.
-3. Adicionar em `WATCHLIST_CATEGORIES` em `etl/src/config.py`.
-4. A watchlist tem prioridade sobre as folhas descobertas, entao a proxima rodada ja pega.
 
 ## Nao fazer
 
-- Nao usar `/sites/MLB/search` — restringido.
-- Nao commitar `.env`, `tokens.json`, `etl/config/client_*.yaml` nem nada de `docs/`. **O repo e publico.**
-- Nao mascarar IP pra contornar `PolicyAgent` — risco de banir o app.
-- Nao chamar `/products/{id}/items` em produto com `parent_id` (sao variacoes, nao tem `/items`).
-- Nao podar categoria que da 404 em `/highlights` — ver `highlights_tracker`.
-- Nao rodar dois jobs que tocam token ao mesmo tempo (refresh_token single-use).
-- Nao citar numero de `TARIFAS` como se fosse auditado.
-- Nao mandar saida do `market_insights` pro cliente sem revisao humana.
-
-## Estado e proximos passos
-
-MVP fechado, dashboards no ar, dados fluindo diariamente sem intervencao. Detalhe do que falta esta no `ROADMAP.md`; o resumo:
-
-- **Repricer v2/v3** — modo `approval` e depois `auto_apply`. Os dois dependem de OAuth real do cliente, que ainda nao existe.
-- **Multi-tenant** — `auth/` tem o scaffold (models, signup, login, link_ml, my_skus) mas nao esta ligado no dashboard. Falta sessao real via cookie, migrar config pro DB, particionar parquet por `user_id` e trocar SQLite por Postgres.
-- **Cadencia** — hoje e 1x/dia. Buy box muda varias vezes por dia, entao perda so aparece 24h depois. O split hot/cold path esta desenhado e orcado (1920 min/mes, cabe no free tier), mas **adiado de proposito**: validar o cliente com cadencia diaria antes de gastar o tempo.
-- **Timezone** — hoje mistura UTC e BRT. Vale padronizar antes que alguem leia um grafico errado.
+- Nao usar `/sites/MLB/search`.
+- Nao commitar `.env`, `tokens.json`, `client_*.yaml`, `docs/` nem nada com dado de
+  cliente. **O repo e publico.**
+- Nao mascarar IP para contornar o PolicyAgent: risco de banir o app.
+- Nao chamar `/products/{id}/items` em produto com `parent_id`.
+- Nao podar categoria que da 404 em `/highlights`.
+- Nao rodar dois jobs que tocam token ao mesmo tempo.
+- Nao carregar o D1 fora de ordem cronologica nem sem orcamento.
+- Nao evoluir o codigo de `legado/`.

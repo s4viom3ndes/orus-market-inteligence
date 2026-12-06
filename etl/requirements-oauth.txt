@@ -1,0 +1,5 @@
+# Para reautorizar o app no Mercado Livre (src/webhook.py + cloudflared).
+# Nao roda no dia a dia, por isso fica fora do requirements.txt dos workflows.
+-r requirements.txt
+fastapi>=0.115
+uvicorn>=0.30

@@ -1,12 +1,7 @@
-fastapi>=0.115
-uvicorn>=0.30
+# So o que o pipeline usa: coleta, carga no D1, health check e testes.
 httpx>=0.27
 python-dotenv>=1.0
-pydantic>=2.7
 polars>=1.0
-pyarrow>=15.0
 boto3>=1.34
-schedule>=1.2
-pyyaml>=6.0
-numpy>=1.26
+tzdata>=2024.1          # ZoneInfo no Windows; no Linux o sistema ja tem
 pytest>=8.0

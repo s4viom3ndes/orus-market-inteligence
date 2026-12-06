@@ -16,7 +16,7 @@ def load_mock_yaml() -> str | None:
         obj = get_client().get_object(Bucket=R2_BUCKET, Key="state/mock_client.yaml")
         return obj["Body"].read().decode("utf-8")
     except Exception:
-        local = REPO_ROOT / "etl" / "config" / "mock_client.yaml"
+        local = REPO_ROOT / "legado" / "etl" / "config" / "mock_client.yaml"
         if local.exists():
             return local.read_text(encoding="utf-8")
         return None

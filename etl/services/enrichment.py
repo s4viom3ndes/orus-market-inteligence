@@ -7,38 +7,10 @@ log = logging.getLogger(__name__)
 THROTTLE_SEC = 0.05
 
 
-def get_visits(item_id: str, client: MLClient) -> int | None:
-    """ML /visits/items aceita apenas 1 id por chamada (mudanca recente)."""
-    try:
-        data = client.get("/visits/items", ids=item_id)
-        if isinstance(data, dict):
-            v = data.get(item_id)
-            if isinstance(v, int):
-                return v
-    except Exception as e:
-        log.debug("visits falhou %s: %s", item_id, e)
-    return None
-
-
-def get_visits_for(item_ids: list[str], client: MLClient) -> dict[str, int]:
-    results: dict[str, int] = {}
-    for iid in item_ids:
-        v = get_visits(iid, client)
-        if v is not None:
-            results[iid] = v
-        time.sleep(THROTTLE_SEC)
-    return results
-
-
-def get_reviews_summary(item_id: str, client: MLClient) -> dict:
-    try:
-        data = client.get(f"/reviews/item/{item_id}", limit=1)
-        total = (data.get("paging") or {}).get("total", 0)
-        rating = data.get("rating_average")
-        return {"count": total, "avg_rating": rating}
-    except Exception as e:
-        log.debug("reviews falhou %s: %s", item_id, e)
-        return {"count": None, "avg_rating": None}
+# /visits/items e /reviews/item/{id} sairam em 12/2026: na coleta de 02/11 deram
+# 403 nas 1.638 chamadas cada, e vinham 403 desde outubro. Eram 20% das chamadas
+# da coleta para trazer coluna nula. As colunas visits_30d e reviews_* continuam
+# no snapshot (nulas) para o schema da serie nao mudar no meio.
 
 
 def get_questions_count(item_id: str, client: MLClient) -> int | None:
