@@ -1,0 +1,45 @@
+name: load-d1
+
+# Carrega os snapshots de market_offers do R2 no D1 (ver etl/d1/README.md).
+# Roda as 05:30 UTC: o collect-market comeca as 03:00 e pode levar ate 120 min.
+# Nao toca no token do ML, entao nao disputa refresh_token com a coleta.
+# O orcamento de 90 mil escritas deixa folga dentro da cota gratuita de 100 mil
+# por dia; o backfill do historico anda uns 4 dias por execucao.
+on:
+  schedule:
+    - cron: "30 5 * * *"
+  workflow_dispatch:
+    inputs:
+      orcamento:
+        description: "Maximo de linhas escritas nesta execucao"
+        required: false
+        default: "90000"
+
+concurrency:
+  group: load-d1
+  cancel-in-progress: false
+
+jobs:
+  load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: etl
+    env:
+      R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
+      D1_API_TOKEN: ${{ secrets.D1_API_TOKEN }}
+      D1_ACCOUNT_ID: ${{ secrets.D1_ACCOUNT_ID }}
+      D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - run: python -m jobs.load_d1 --orcamento ${{ inputs.orcamento || 90000 }}

@@ -39,6 +39,7 @@ etl/
     categories.py      walker da arvore por max_depth
     category_names.py  cache {cat_id: {name, path}} em state/category_names.json
     enrichment.py      visits/reviews/questions por item + reputacao por seller
+    d1_loader.py       snapshot do R2 -> tabelas do D1, com orcamento de escrita
     highlights_tracker.py  registra categorias sem ranking, sem podar nenhuma
     buy_box_monitor.py     avalia SKU vs snapshot, com fallback live
     repricer.py        regras deterministicas v1 + simulador
@@ -54,6 +55,10 @@ etl/
   storage/
     parquet_writer.py  write_snapshot: local ou R2 conforme USE_REMOTE_STORAGE
     r2.py              cliente boto3
+    d1.py              Cloudflare D1: API REST ou SQLite local, mesma interface
+  d1/
+    migrations/        schema do D1 (estrela: offer_daily, product_daily, dimensoes)
+    README.md          diagrama, modelagem, numeros medidos, consultas
   models/              User, MLAccount/MLTokens, MyListing/OfferSnapshot/BuyBoxEvent, product
   scripts/
     custo_infra.py     custo de operar N clientes de hora em hora (numeros medidos)
@@ -190,6 +195,12 @@ Dashboards:
 cd dashboard && streamlit run app.py
 cd admin && streamlit run app.py
 ```
+
+## D1 (camada estruturada)
+
+O Parquet no R2 e o bruto; o D1 e o modelo em cima dele, carregado por `jobs.load_d1` (workflow `load-d1`, 05:30 UTC). Plano gratuito: 100 mil escritas/dia e a query **falha** ao estourar, entao o loader calcula as escritas antes e para quando o orcamento acaba. Ordem estritamente cronologica (reputacao de seller e SCD2). Desenho e decisoes em `etl/d1/README.md`.
+
+Secrets: `D1_API_TOKEN` (D1:Edit), `D1_ACCOUNT_ID` e `D1_DATABASE_ID`.
 
 ## Datasets no R2
 
