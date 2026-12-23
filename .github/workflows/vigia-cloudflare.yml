@@ -36,7 +36,9 @@ jobs:
           import json, os, sys, time, urllib.request
 
           def chamar(url, metodo="GET", headers=None):
-              req = urllib.request.Request(url, method=metodo, headers=headers or {})
+              # A Cloudflare bloqueia o User-Agent padrao do urllib (403).
+              h = {"User-Agent": "orus-vigia/1.0", **(headers or {})}
+              req = urllib.request.Request(url, method=metodo, headers=h)
               with urllib.request.urlopen(req, timeout=90) as r:
                   return json.load(r)
 
