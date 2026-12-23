@@ -86,13 +86,28 @@ Os jobs rodam no cron do Worker `orus-etl` (Cloudflare), um container por execuc
 O cron do Worker tem 15 min de relogio: job do ML que passe disso precisa ser
 quebrado. Execucao manual: `POST /run/<job>` no `orus-etl` com o header `x-chave`
 (`ETL_RUN_KEY` no `.env` e nos secrets). O `ColetaML` usa um unico Durable Object
-("ml") e recusa um segundo job enquanto um roda.
+("ml") e recusa um segundo job enquanto um roda. Rotas protegidas: `POST /run/<job>`,
+`GET /status`, `POST /parar`.
+
+Nenhum container fica ligado esquecido. Cada trava funciona sozinha:
+
+1. `timeout` do Linux dentro do container: SIGTERM no prazo do job, SIGKILL 20 s depois.
+2. Alarme do Durable Object, marcado na largada: destroi o container no prazo + 60 s,
+   mesmo que a invocacao que o iniciou tenha morrido.
+3. Varredura no cron `*/30 * * * *` do Worker: destroi container alem do prazo.
+4. Workflow `vigia-cloudflare` no GitHub Actions, a cada 3 h: `GET /status`, `POST
+   /parar` no que estiver vencido, e confere se a conta so tem o Worker e os
+   containers esperados. Qualquer achado falha o workflow, e o GitHub avisa por e-mail.
+
+Prazos: collect_ranking 13 min, collect_trends 5 min, discover_categories e load_d1
+10 min. Inactivity timeout de 60 s: Durable Object ocioso derruba o container.
 
 GitHub Actions:
 
 | cron (UTC) | workflow | estado |
 |---|---|---|
 | push na main | deploy-cloudflare | testes + `wrangler deploy` do `orus-etl` e dos segredos |
+| `17 */3 * * *` | vigia-cloudflare | trava externa: para container vencido, confere inventario |
 | (manual) | collect-ranking | contingencia, so com o Worker fora do ar |
 | (sem cron) | collect-market | standby desde 23/12/2026: 403 em `/items` (cron comentado + disabled na API) |
 | (manual) | collect-trends | contingencia |
@@ -106,7 +121,7 @@ Todo workflow que toca o token do ML usa `concurrency: <nome>` com
 renovando ao mesmo tempo quebram um ao outro. O `load-d1` nao toca no token.
 
 Secrets: `CLOUDFLARE_API_TOKEN` (so deploy: Workers Scripts, Containers, Account
-Settings Read), `CLOUDFLARE_ACCOUNT_ID`, `ETL_RUN_KEY`, `ML_APP_ID`, `ML_CLIENT_SECRET`, `ML_REDIRECT_URI`, `ML_WEBHOOK_SECRET`,
+Settings Read), `CLOUDFLARE_ACCOUNT_ID`, `ETL_RUN_KEY`, `ETL_WORKER_URL`, `ML_APP_ID`, `ML_CLIENT_SECRET`, `ML_REDIRECT_URI`, `ML_WEBHOOK_SECRET`,
 `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`,
 `D1_API_TOKEN`, `D1_ACCOUNT_ID`, `D1_DATABASE_ID`, e `SMTP_*`/`NOTIFY_EMAILS` para
 o health check.

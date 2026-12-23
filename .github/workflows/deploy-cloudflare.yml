@@ -8,7 +8,7 @@ name: deploy-cloudflare
 #   CLOUDFLARE_API_TOKEN   token so de deploy (Workers Scripts, Containers, Account Settings Read)
 #   CLOUDFLARE_ACCOUNT_ID
 #   ML_*, R2_*, D1_*       repassados como segredos do Worker, que os entrega ao container
-#   ETL_RUN_KEY            chave da execucao manual (POST /run/<job>)
+#   ETL_RUN_KEY            chave das rotas protegidas (POST /run/<job>, /status, /parar)
 on:
   push:
     branches: [main]

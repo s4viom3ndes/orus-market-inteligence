@@ -7,7 +7,7 @@
   "preview_urls": false,
   "observability": { "enabled": true },
   "triggers": {
-    "crons": ["0 3 * * *", "20 3 * * *", "40 3 * * 1", "30 5 * * *"]
+    "crons": ["0 3 * * *", "20 3 * * *", "40 3 * * 1", "30 5 * * *", "*/30 * * * *"]
   },
   // Politica durable_object: o tamanho da instancia vai no start() (src/index.js),
   // e cada classe usa um unico nome de Durable Object ("ml", "d1"), entao nunca ha

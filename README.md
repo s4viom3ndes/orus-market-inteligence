@@ -136,11 +136,17 @@ ranking leva 8 min, com pico de 101 MB de memória e 6 s de CPU. Tudo cabe no in
 do Workers Paid (US$ 5/mês), com limite de gasto de US$ 1 além disso em Workers e
 Durable Objects.
 
+Nenhum container fica ligado esquecido: o próprio container se encerra no prazo do
+job (`timeout`), um alarme do Durable Object o destrói se passar do prazo, uma
+varredura a cada 30 min faz o mesmo, e o workflow `vigia-cloudflare`, de fora da
+Cloudflare, confere a cada 3 h se há algo ligado ou algum recurso inesperado na conta.
+
 Workflows do GitHub Actions:
 
 | cron (UTC) | workflow | o que faz | estado |
 |---|---|---|---|
 | em push na main | deploy-cloudflare | testes + `wrangler deploy` do `orus-etl` | ativo |
+| `17 */3 * * *` | vigia-cloudflare | para container vencido e confere o inventário da conta | ativo |
 | (manual) | collect-ranking | ranking de mais vendidos + ficha dos produtos → R2 | contingência |
 | (sem cron) | collect-market | bestsellers + ofertas + reputação de seller → R2 | standby (403) |
 | (manual) | collect-trends | buscas em alta no site → R2 | contingência |

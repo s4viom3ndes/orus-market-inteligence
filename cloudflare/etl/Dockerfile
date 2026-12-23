@@ -5,5 +5,6 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install -r requirements.txt
 COPY . .
-# O Worker escolhe o job por JOB e JOB_ARGS. O container roda um job e sai.
-CMD ["sh", "-c", "exec python -m jobs.$JOB $JOB_ARGS"]
+# O Worker escolhe o job por JOB, JOB_ARGS e JOB_TIMEOUT. O container roda um job e
+# sai. Trava 1: o timeout do Linux manda SIGTERM no prazo e SIGKILL 20 s depois.
+CMD ["sh", "-c", "exec timeout -s TERM -k 20 ${JOB_TIMEOUT:-600} python -m jobs.$JOB $JOB_ARGS"]
