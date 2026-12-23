@@ -13,15 +13,19 @@ preço, MDP, painel do cliente) foi desligado em 02/11/2026 e está em `legado/`
 Não evoluir esse código. A tag `produto-repricer-v1` guarda o estado em que ele
 rodava inteiro.
 
-**Plano gratuito é requisito.** Todo desenho tem que caber no free tier de GitHub
-Actions, R2 e D1. Antes de propor algo, conferir os limites atuais na documentação
-e medir o volume real contra eles.
+**Teto de custo: US$ 5/mês.** Desde 23/12/2026 a conta tem o Workers Paid; todo desenho
+tem que caber no incluído dele (e no gratuito do GitHub Actions), sem excedente. O
+limite de gasto da Cloudflare (US$ 1 além do incluído, com aviso a US$ 0,50) só cobre
+Workers e Durable Objects: Containers, D1, R2, KV, Queues e Workers AI precisam de teto
+no próprio desenho. Antes de propor algo, conferir os limites atuais na documentação e
+medir o volume real contra eles.
 
 ## Stack
 
 - Python 3.12, com cwd sempre em `etl/` (imports relativos a essa pasta)
 - polars (Parquet sem pyarrow), httpx, boto3 → R2, sqlite3/REST → D1
-- GitHub Actions para todo o agendamento
+- Cloudflare Workers + Containers para o agendamento dos jobs (`cloudflare/etl`),
+  publicado pelo GitHub Actions (`deploy-cloudflare`)
 - FastAPI + uvicorn só para reautorizar o OAuth (`requirements-oauth.txt`)
 - Streamlit no `admin/` (painel de operação)
 
@@ -30,7 +34,8 @@ e medir o volume real contra eles.
 ```
 etl/
   jobs/
-    collect_market.py       bestsellers + ofertas + reputacao de seller -> R2
+    collect_ranking.py      ranking de mais vendidos + ficha dos produtos -> R2
+    collect_market.py       bestsellers + ofertas + reputacao de seller -> R2 (standby)
     collect_trends.py       buscas em alta -> R2
     discover_categories.py  categorias-folha -> state/leaves.json
     load_d1.py              R2 -> D1, cronologico, com orcamento de escrita
@@ -61,18 +66,53 @@ etl/
   tests/
   requirements.txt          so o pipeline
   requirements-oauth.txt    + fastapi/uvicorn
+cloudflare/etl/              Worker orus-etl: crons + containers ColetaML (lite) e CargaD1 (basic)
+arquitetura/                 diagrama da arquitetura (.drawio e .drawio.svg)
 admin/                      Streamlit de ops: runs, snapshots, config, notificacoes, data health
 legado/                     produto de repricer arquivado (ver legado/README.md)
 ```
 
 ## Workflows
 
+Os jobs rodam no cron do Worker `orus-etl` (Cloudflare), um container por execucao:
+
+| cron (UTC) | job | container |
+|---|---|---|
+| `0 3 * * *` | collect_ranking (~8 min) | ColetaML, lite |
+| `20 3 * * *` | collect_trends | ColetaML, lite |
+| `40 3 * * 1` | discover_categories --max-depth 2 | ColetaML, lite |
+| `30 5 * * *` | load_d1 --orcamento 90000 | CargaD1, basic |
+
+O cron do Worker tem 15 min de relogio: job do ML que passe disso precisa ser
+quebrado. Execucao manual: `POST /run/<job>` no `orus-etl` com o header `x-chave`
+(`ETL_RUN_KEY` no `.env` e nos secrets). O `ColetaML` usa um unico Durable Object
+("ml") e recusa um segundo job enquanto um roda. Rotas protegidas: `POST /run/<job>`,
+`GET /status`, `POST /parar`.
+
+Nenhum container fica ligado esquecido. Cada trava funciona sozinha:
+
+1. `timeout` do Linux dentro do container: SIGTERM no prazo do job, SIGKILL 20 s depois.
+2. Alarme do Durable Object, marcado na largada: destroi o container no prazo + 60 s,
+   mesmo que a invocacao que o iniciou tenha morrido.
+3. Varredura no cron `*/30 * * * *` do Worker: destroi container alem do prazo.
+4. Workflow `vigia-cloudflare` no GitHub Actions, a cada 3 h: `GET /status`, `POST
+   /parar` no que estiver vencido, e confere se a conta so tem o Worker e os
+   containers esperados. Qualquer achado falha o workflow, e o GitHub avisa por e-mail.
+
+Prazos: collect_ranking 13 min, collect_trends 5 min, discover_categories e load_d1
+10 min. Inactivity timeout de 60 s: Durable Object ocioso derruba o container.
+
+GitHub Actions:
+
 | cron (UTC) | workflow | estado |
 |---|---|---|
-| `0 3 * * *` | collect-market | ativo; timeout 120 min |
-| `15 3 * * *` | collect-trends | ativo |
-| `30 3 * * 1` | discover-categories | ativo |
-| `30 5 * * *` | load-d1 | ativo; orcamento 90 mil escritas |
+| push na main | deploy-cloudflare | testes + `wrangler deploy` do `orus-etl` e dos segredos |
+| `17 */3 * * *` | vigia-cloudflare | trava externa: para container vencido, confere inventario |
+| (manual) | collect-ranking | contingencia, so com o Worker fora do ar |
+| (sem cron) | collect-market | standby desde 23/12/2026: 403 em `/items` (cron comentado + disabled na API) |
+| (manual) | collect-trends | contingencia |
+| (manual) | discover-categories | contingencia |
+| (manual) | load-d1 | contingencia; orcamento 90 mil escritas |
 | `0 4 * * *` | check-data-health | desligado (cron comentado + disabled na API) |
 | push/PR | tests | ativo |
 
@@ -80,7 +120,8 @@ Todo workflow que toca o token do ML usa `concurrency: <nome>` com
 `cancel-in-progress: false`: o **refresh_token e single-use**, e dois runs
 renovando ao mesmo tempo quebram um ao outro. O `load-d1` nao toca no token.
 
-Secrets: `ML_APP_ID`, `ML_CLIENT_SECRET`, `ML_REDIRECT_URI`, `ML_WEBHOOK_SECRET`,
+Secrets: `CLOUDFLARE_API_TOKEN` (so deploy: Workers Scripts, Containers, Account
+Settings Read), `CLOUDFLARE_ACCOUNT_ID`, `ETL_RUN_KEY`, `ETL_WORKER_URL`, `ML_APP_ID`, `ML_CLIENT_SECRET`, `ML_REDIRECT_URI`, `ML_WEBHOOK_SECRET`,
 `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`,
 `D1_API_TOKEN`, `D1_ACCOUNT_ID`, `D1_DATABASE_ID`, e `SMTP_*`/`NOTIFY_EMAILS` para
 o health check.
@@ -126,9 +167,10 @@ Token do D1 e de conta (`cfat_`): `/user/tokens/verify` recusa, use
 - Autorizacao offline (`refresh_token`) tem que ser habilitada **explicitamente**
   no painel do app. Sem isso o token expira em 6h.
 - 403 `PA_UNAUTHORIZED_RESULT_FROM_POLICIES` (PolicyAgent) aparece quando
-  IP/app/token esta em estado ruim. Em 06/12/2026 pegou todo `/products/{id}/items`
-  (Actions, IP residencial e sem token) enquanto o resto respondia 200. Saida: app
-  novo + esperar.
+  IP/app/token esta em estado ruim. Desde 23/11/2026 pega todo `/products/{id}/items`
+  enquanto o resto responde 200, e outros devs relatam o mesmo. App novo nao resolveu
+  (testado em 23/12); a hipotese e exigencia de app certificado. O collect-ranking
+  sonda o endpoint uma vez por dia (`ofertas_http_status`).
 
 ## Fluxo de token
 
@@ -142,7 +184,8 @@ na pratica; `token_store` grava local tambem.
 ```
 cd etl
 pip install -r requirements.txt
-python -m jobs.collect_market --max-per-cat 10
+python -m jobs.collect_ranking
+python -m jobs.collect_market --max-per-cat 10    # standby
 python -m jobs.collect_trends
 python -m jobs.discover_categories --max-depth 2
 python -m jobs.load_d1 --orcamento 90000          # --local <arquivo.sqlite> para testar
@@ -160,7 +203,9 @@ http://localhost:8000` em outro terminal.
 
 ```
 R2
-  market_offers/date=YYYY-MM-DD/snapshot-<epoch>.parquet   1 linha = oferta (categoria x produto x seller)
+  ranking/date=.../snapshot-*.parquet                      1 linha = categoria x posicao (PRODUCT, USER_PRODUCT e ITEM)
+  products/date=.../snapshot-*.parquet                     1 linha = produto de catalogo unico no dia
+  market_offers/date=YYYY-MM-DD/snapshot-<epoch>.parquet   1 linha = oferta (categoria x produto x seller); parado em 02/11/2026
   trends/date=.../snapshot-*.parquet
   state/tokens.json, leaves.json, highlights_404.json, category_names.json
   state/job_status/<job>_latest.json + history/
@@ -180,6 +225,7 @@ D1 (orus-market)
 - Nao mascarar IP para contornar o PolicyAgent: risco de banir o app.
 - Nao chamar `/products/{id}/items` em produto com `parent_id`.
 - Nao podar categoria que da 404 em `/highlights`.
-- Nao rodar dois jobs que tocam token ao mesmo tempo.
+- Nao rodar dois jobs que tocam token ao mesmo tempo, nem disparar um workflow de
+  coleta do Actions com o `orus-etl` ativo.
 - Nao carregar o D1 fora de ordem cronologica nem sem orcamento.
 - Nao evoluir o codigo de `legado/`.

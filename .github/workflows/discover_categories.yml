@@ -2,9 +2,14 @@ name: discover-categories
 
 # Reativado em 2026-12-06 junto com o collect-market: o foco agora e a serie
 # historica de mercado por categoria. Os jobs de cliente seguem desligados.
+# Desde 2026-12-23 este job roda no cron do Worker orus-etl (cloudflare/etl), em
+# Container. O schedule daqui foi comentado para os dois nunca rodarem juntos:
+# jobs que tocam o token do ML quebram um ao outro (refresh_token single-use).
+# O workflow_dispatch fica como contingencia: so dispare com o Worker fora do ar.
+#
 on:
-  schedule:
-    - cron: "30 3 * * 1"
+  # schedule:
+  #   - cron: "30 3 * * 1"
   workflow_dispatch:
     inputs:
       max_depth:

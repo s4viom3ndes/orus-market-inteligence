@@ -1,0 +1,92 @@
+name: vigia-cloudflare
+
+# Trava externa contra servico esquecido ligado na Cloudflare. Roda fora da
+# Cloudflare, entao funciona mesmo que o Worker orus-etl esteja quebrado.
+#
+# A cada 3 horas:
+#   1. GET /status no orus-etl. Container rodando alem do prazo do job, ou sem
+#      registro de execucao, leva POST /parar.
+#   2. Confere o inventario da conta: Worker ou aplicacao de Container fora da lista
+#      esperada nao e apagado automaticamente, mas falha o workflow.
+# Qualquer achado falha o workflow, e o GitHub avisa por e-mail.
+on:
+  schedule:
+    - cron: "17 */3 * * *"
+  workflow_dispatch: {}
+
+concurrency:
+  group: vigia-cloudflare
+  cancel-in-progress: false
+
+jobs:
+  vigiar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      WORKER_URL: ${{ secrets.ETL_WORKER_URL }}
+      RUN_KEY: ${{ secrets.ETL_RUN_KEY }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      WORKERS_ESPERADOS: orus-etl
+      CONTAINERS_ESPERADOS: orus-etl-coletaml,orus-etl-cargad1
+    steps:
+      - name: Containers ligados e inventario da conta
+        shell: python
+        run: |
+          import json, os, sys, time, urllib.request
+
+          def chamar(url, metodo="GET", headers=None):
+              req = urllib.request.Request(url, method=metodo, headers=headers or {})
+              with urllib.request.urlopen(req, timeout=90) as r:
+                  return json.load(r)
+
+          achados = []
+          chave = {"x-chave": os.environ["RUN_KEY"]}
+          base = os.environ["WORKER_URL"].rstrip("/")
+
+          try:
+              status = chamar(f"{base}/status", headers=chave)
+          except Exception as e:
+              status = None
+              achados.append(f"orus-etl nao respondeu ao /status: {e}")
+
+          agora_ms = time.time() * 1000
+          for nome, s in (status or {}).items():
+              if "erro" in s:
+                  achados.append(f"{nome}: erro ao consultar: {s['erro']}")
+                  continue
+              if not s.get("rodando"):
+                  continue
+              ex = s.get("execucao")
+              if ex and agora_ms < ex["prazo"]:
+                  print(f"{nome}: {ex['job']} rodando dentro do prazo")
+                  continue
+              motivo = f"{ex['job']} passou do prazo" if ex else "rodando sem execucao registrada"
+              achados.append(f"{nome}: container ligado ({motivo}); pedindo /parar")
+              try:
+                  print(json.dumps(chamar(f"{base}/parar", "POST", chave)))
+              except Exception as e:
+                  achados.append(f"/parar falhou: {e}")
+
+          api = f"https://api.cloudflare.com/client/v4/accounts/{os.environ['CLOUDFLARE_ACCOUNT_ID']}"
+          auth = {"Authorization": f"Bearer {os.environ['CLOUDFLARE_API_TOKEN']}"}
+          inventario = (
+              ("Worker", f"{api}/workers/scripts", "id", "WORKERS_ESPERADOS"),
+              ("Container", f"{api}/containers/applications", "name", "CONTAINERS_ESPERADOS"),
+          )
+          for tipo, url, campo, var in inventario:
+              esperados = set(os.environ[var].split(","))
+              try:
+                  itens = chamar(url, headers=auth).get("result") or []
+              except Exception as e:
+                  achados.append(f"nao consegui listar {tipo}s: {e}")
+                  continue
+              nomes = {i.get(campo) for i in itens}
+              print(f"{tipo}s na conta: {sorted(nomes)}")
+              for extra in sorted(nomes - esperados):
+                  achados.append(f"{tipo} fora da lista esperada: {extra} (apague ou adicione a {var})")
+
+          if achados:
+              print("\n".join(achados))
+              sys.exit(1)
+          print("nada ligado fora de hora, inventario ok")

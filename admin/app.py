@@ -43,6 +43,8 @@ st.divider()
 st.subheader("Volume por dataset (R2)")
 
 all_objs = (
+    list_objects("ranking/") +
+    list_objects("products/") +
     list_objects("market_offers/") +
     list_objects("trends/") +
     list_objects("state/")

@@ -17,12 +17,16 @@ log = logging.getLogger(__name__)
 
 DEFAULT_MIN_ROWS = {
     "market_offers": 500,
+    "ranking": 1500,
+    "products": 500,
     "trends": 20,
     "reprice_suggestions": 1,
 }
 
 CRITICAL_NULL_COLS = {
     "market_offers": ["catalog_product_id", "seller_id", "price"],
+    "ranking": ["category_id", "position", "entity_id"],
+    "products": ["catalog_product_id", "product_name"],
     "trends": ["keyword"],
     "reprice_suggestions": ["sku", "status"],
 }

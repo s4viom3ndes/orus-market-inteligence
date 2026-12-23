@@ -5,7 +5,7 @@ from lib.r2 import list_objects, read_parquet
 st.set_page_config(page_title="Snapshots", page_icon="📦", layout="wide")
 st.title("📦 Snapshots no R2")
 
-prefix = st.selectbox("Dataset", ["market_offers/", "trends/"])
+prefix = st.selectbox("Dataset", ["ranking/", "products/", "market_offers/", "trends/"])
 objs = sorted(list_objects(prefix), key=lambda x: x["last_modified"], reverse=True)
 
 if not objs:
