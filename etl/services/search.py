@@ -1,3 +1,4 @@
+import json
 import logging
 import time
 from typing import Iterator
@@ -37,6 +38,19 @@ def iter_highlights(category_id: str, site: str = "MLB", client: MLClient | None
             client.close()
 
 
+def get_ranking(category_id: str, client: MLClient, site: str = "MLB") -> list[dict]:
+    """Ranking da categoria com a posicao que o ML informa, sem filtrar tipo.
+
+    Diferente de iter_highlights, inclui ITEM: aqui interessa a posicao, nao se
+    da para resolver em ofertas. Filtrar deixaria furos no ranking.
+    """
+    data = client.get(f"/highlights/{site}/category/{category_id}")
+    return [
+        {"position": c.get("position"), "entity_id": c.get("id"), "entity_type": c.get("type")}
+        for c in data.get("content") or []
+    ]
+
+
 def get_product_safe(product_id: str, product_type: str, client: MLClient) -> dict:
     """Metadados do produto, tolerando USER_PRODUCT.
 
@@ -51,6 +65,32 @@ def get_product_safe(product_id: str, product_type: str, client: MLClient) -> di
 
 def get_product(product_id: str, client: MLClient) -> dict:
     return client.get(f"/products/{product_id}")
+
+
+def normalize_product(product: dict, captured_at: int) -> dict:
+    """Ficha do produto de catalogo, uma linha. Atributos vao em JSON porque o
+    conjunto muda por dominio."""
+    pictures = product.get("pictures") or []
+    attrs = {a["id"]: a.get("value_name") for a in product.get("attributes") or [] if a.get("id")}
+    return {
+        "captured_at": captured_at,
+        "catalog_product_id": product.get("id"),
+        "parent_id": product.get("parent_id"),
+        "product_name": product.get("name"),
+        "family_name": product.get("family_name"),
+        "domain_id": product.get("domain_id"),
+        "status": product.get("status"),
+        "quality_type": product.get("quality_type"),
+        "brand": attrs.get("BRAND"),
+        "model": attrs.get("MODEL"),
+        "line": attrs.get("LINE"),
+        "attributes_json": json.dumps(attrs, ensure_ascii=False),
+        "short_description": (product.get("short_description") or {}).get("content"),
+        "picture_url": pictures[0].get("url") if pictures else None,
+        "pictures_count": len(pictures),
+        "date_created": product.get("date_created"),
+        "last_updated": product.get("last_updated"),
+    }
 
 
 def iter_product_items(product_id: str, client: MLClient) -> Iterator[dict]:

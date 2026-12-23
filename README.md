@@ -18,15 +18,51 @@ box e um repricer com modelo de preço próprio). Esse produto foi desligado em
 **O repositório é público.** Credencial, dado de cliente e pesquisa comercial não
 entram aqui. Ver `.gitignore`.
 
-## Estado em 06/12/2026
+## Uso da API do Mercado Livre
 
-- A coleta foi reativada, mas está **bloqueada**: desde 06/12, `/products/{id}/items`
-  responde `403 PA_UNAUTHORIZED_RESULT_FROM_POLICIES` em toda chamada, tanto do IP
-  do Actions quanto de IP residencial e até sem token. O resto da API responde
-  normal. A saída é um app novo no Mercado Livre. Enquanto isso o `collect-market`
-  falha de propósito (coleta vazia não é sucesso).
-- O D1 está no ar e recebendo o histórico de 22/08 a 02/11/2026 (57 dias, ~930 mil
-  ofertas). O backfill anda uns 4 dias por execução para respeitar a cota gratuita.
+O app só lê. Toda chamada de dado é `GET`, e o único `POST` é a renovação do token
+em `/oauth/token`. A coleta roda uma vez por dia, com as chamadas em sequência e
+uma pausa entre elas (0,15 s nas ofertas, 0,05 s no resto). A última coleta
+completa, em 02/11/2026, fez 16.727 chamadas. Sem `/visits` e `/reviews`, que
+saíram depois, ficam cerca de 13 mil por dia.
+
+| endpoint | o que traz | para quê |
+|---|---|---|
+| `/highlights/MLB/category/{id}` | os mais vendidos da categoria | define quais produtos acompanhar |
+| `/products/{id}` | nome, marca, modelo, domínio | descreve o produto |
+| `/products/{id}/items` | as ofertas do produto: preço, frete, vendedor, tipo de anúncio, posição | série de preço e de concorrência |
+| `/users/{id}` | apelido e reputação pública do vendedor | diferencia os vendedores de um mesmo produto |
+| `/questions/search` | só o total de perguntas (`limit=1`) | interesse no produto |
+| `/categories/{id}` | árvore de categorias | atualizada uma vez por semana |
+| `/trends/MLB` | buscas em alta | uma vez por dia |
+
+Fica de fora, de propósito:
+
+- Dado de comprador, pedido ou mensagem. O app não lê nada disso e não assina
+  tópico de notificação.
+- Endpoint restringido pelo Mercado Livre. `/sites/MLB/search` nunca entrou, e
+  `/visits` e `/reviews` saíram da coleta quando passaram a responder 403.
+- Proxy ou troca de IP para fugir de bloqueio.
+- Paralelismo. As chamadas são sequenciais e só roda uma coleta de mercado por vez.
+
+## Estado em 23/12/2026
+
+- **Ranking e ficha de produto**: o `collect-ranking` grava por dia ~3.400 posições
+  de 175 categorias e a ficha de ~1.950 produtos. Ele substitui a coleta de ofertas
+  enquanto ela estiver bloqueada. Esses dois datasets ainda não vão para o D1.
+- **Ofertas em standby**: `/products/{id}/items` responde
+  `403 PA_UNAUTHORIZED_RESULT_FROM_POLICIES` em toda chamada. Outros
+  desenvolvedores relatam o mesmo desde 23/11/2026; aqui apareceu em 06/12, na
+  primeira coleta depois da pausa. App novo, token novo e outro tipo de token não
+  mudaram nada. O `collect-market` está desligado, e o último dia com ofertas no R2
+  é 02/11/2026.
+- A hipótese é que o endpoint passou a exigir app certificado. O app foi enviado
+  para validação no DevCenter, e o pipeline não tenta contornar o bloqueio. O
+  `collect-ranking` faz uma única chamada por dia ao endpoint para saber quando ele
+  voltar (`ofertas_http_status` no status do job).
+- O D1 tem carregado o histórico de 22/08 a 31/10/2026. 01/11 e 02/11 entram na
+  próxima carga e fecham os 57 dias coletados (~930 mil ofertas). O backfill anda
+  uns 4 dias por execução para respeitar a cota gratuita.
 
 ## Arquitetura
 
@@ -34,19 +70,25 @@ entram aqui. Ver `.gitignore`.
 flowchart LR
     subgraph ML["API do Mercado Livre"]
         H["/highlights/MLB/category/{id}"]
+        P["/products/{id}"]
         I["/products/{id}/items"]
         U["/users/{id}"]
+        Q["/questions/search"]
+        C["/categories/{id}"]
+        T["/trends/MLB"]
     end
 
     subgraph GA["GitHub Actions (cron)"]
         DC["discover-categories<br/>seg 03:30"]
-        CM["collect-market<br/>03:00"]
+        CR["collect-ranking<br/>03:00"]
+        CM["collect-market<br/>standby"]
         CT["collect-trends<br/>03:15"]
         LD["load-d1<br/>05:30"]
     end
 
     subgraph R2["Cloudflare R2: bruto"]
-        MO[("market_offers/<br/>Parquet por dia")]
+        RK[("ranking/ · products/<br/>Parquet por dia")]
+        MO[("market_offers/<br/>até 02/11/2026")]
         TR[("trends/")]
         ST[("state/<br/>tokens, folhas, job_status")]
     end
@@ -58,9 +100,10 @@ flowchart LR
     AG["workflow de agentes de IA"]
     AD["admin (Streamlit)"]
 
-    H & I & U --> CM --> MO
-    DC --> ST
-    CT --> TR
+    H & P --> CR --> RK
+    H & P & I & U & Q -.-> CM -.-> MO
+    C --> DC --> ST
+    T --> CT --> TR
     MO --> LD --> F --> AG
     ST --> AD
 ```
@@ -73,7 +116,8 @@ chaves, SCD2, guard rails de qualidade e números medidos) está em
 
 | cron (UTC) | workflow | o que faz | estado |
 |---|---|---|---|
-| `0 3 * * *` | collect-market | bestsellers + ofertas + reputação de seller → R2 | ativo (bloqueado pelo 403) |
+| `0 3 * * *` | collect-ranking | ranking de mais vendidos + ficha dos produtos → R2 | ativo |
+| (sem cron) | collect-market | bestsellers + ofertas + reputação de seller → R2 | standby (403) |
 | `15 3 * * *` | collect-trends | buscas em alta no site → R2 | ativo |
 | `30 3 * * 1` | discover-categories | atualiza as categorias-folha em `state/leaves.json` | ativo |
 | `30 5 * * *` | load-d1 | R2 → D1, com orçamento de escrita | ativo |
@@ -142,15 +186,16 @@ ficaram resolvidos na estrutura das tabelas:
   terceiro) dão 403.
 - A autorização offline (`refresh_token`) precisa ser habilitada explicitamente
   no painel do app. Sem ela o token expira em 6 h.
-- `403 PA_UNAUTHORIZED_RESULT_FROM_POLICIES` (PolicyAgent) aparece quando IP, app
-  ou token ficam em estado ruim, mesmo em endpoint público. O que resolveu antes
-  foi criar um app novo e esperar. Não mascarar IP: o risco é banir o app.
+- `403 PA_UNAUTHORIZED_RESULT_FROM_POLICIES` (PolicyAgent) vem de uma camada de
+  política do Mercado Livre, antes do endpoint. Desde 23/11/2026 ele pega todo
+  `/products/{id}/items`. Testar sem token não prova nada: o gateway devolve o
+  mesmo código quando falta o token. Não mascarar IP: o risco é banir o app.
 
 ## Estrutura
 
 ```
 etl/                     o pipeline (cwd de todo job)
-  jobs/                  collect_market, collect_trends, discover_categories,
+  jobs/                  collect_ranking, collect_market, collect_trends, discover_categories,
                          load_d1, check_data_health, test_email
   services/              cliente do ML e token, coleta, enrichment, categorias,
                          tracker de 404, data health, job status, loader do D1, e-mail
@@ -171,7 +216,8 @@ Python 3.12, com cwd em `etl/`. Todos os imports são relativos a essa pasta.
 cd etl
 pip install -r requirements.txt
 
-python -m jobs.collect_market --max-per-cat 10
+python -m jobs.collect_ranking
+python -m jobs.collect_market --max-per-cat 10      # standby: 403 em /items
 python -m jobs.collect_trends
 python -m jobs.discover_categories --max-depth 2
 python -m jobs.load_d1 --orcamento 90000            # ou --local ../data/d1.sqlite
@@ -194,11 +240,14 @@ cloudflared tunnel --url http://localhost:8000          # terminal 2
 ```
 
 Depois aponte o redirect URI do app para `<túnel>/oauth/callback` e abra
-`<túnel>/oauth/start`.
+`<túnel>/oauth/start`. No cadastro do app, habilite o acesso offline e não marque
+tópico de notificação: o pipeline não usa nenhum. O callback grava o token novo em
+`state/tokens.json` no R2, por cima do anterior. Se o app mudou, troque
+`ML_APP_ID` e `ML_CLIENT_SECRET` nos secrets do Actions antes de autorizar.
 
 ## Pendências
 
-- App novo no Mercado Livre para sair do bloqueio do PolicyAgent.
+- Validação do app no Mercado Livre, para voltar a ler `/products/{id}/items`.
 - Renovar o token uma vez no começo da coleta e paralelizar as chamadas, para
   resolver o timeout de vez.
 - Consultar a reputação de cada vendedor uma vez por semana em vez de todo dia:

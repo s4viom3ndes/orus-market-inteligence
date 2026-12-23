@@ -30,7 +30,8 @@ e medir o volume real contra eles.
 ```
 etl/
   jobs/
-    collect_market.py       bestsellers + ofertas + reputacao de seller -> R2
+    collect_ranking.py      ranking de mais vendidos + ficha dos produtos -> R2
+    collect_market.py       bestsellers + ofertas + reputacao de seller -> R2 (standby)
     collect_trends.py       buscas em alta -> R2
     discover_categories.py  categorias-folha -> state/leaves.json
     load_d1.py              R2 -> D1, cronologico, com orcamento de escrita
@@ -69,7 +70,8 @@ legado/                     produto de repricer arquivado (ver legado/README.md)
 
 | cron (UTC) | workflow | estado |
 |---|---|---|
-| `0 3 * * *` | collect-market | ativo; timeout 120 min |
+| `0 3 * * *` | collect-ranking | ativo; ~12 min, timeout 45 |
+| (sem cron) | collect-market | standby desde 23/12/2026: 403 em `/items` (cron comentado + disabled na API) |
 | `15 3 * * *` | collect-trends | ativo |
 | `30 3 * * 1` | discover-categories | ativo |
 | `30 5 * * *` | load-d1 | ativo; orcamento 90 mil escritas |
@@ -126,9 +128,10 @@ Token do D1 e de conta (`cfat_`): `/user/tokens/verify` recusa, use
 - Autorizacao offline (`refresh_token`) tem que ser habilitada **explicitamente**
   no painel do app. Sem isso o token expira em 6h.
 - 403 `PA_UNAUTHORIZED_RESULT_FROM_POLICIES` (PolicyAgent) aparece quando
-  IP/app/token esta em estado ruim. Em 06/12/2026 pegou todo `/products/{id}/items`
-  (Actions, IP residencial e sem token) enquanto o resto respondia 200. Saida: app
-  novo + esperar.
+  IP/app/token esta em estado ruim. Desde 23/11/2026 pega todo `/products/{id}/items`
+  enquanto o resto responde 200, e outros devs relatam o mesmo. App novo nao resolveu
+  (testado em 23/12); a hipotese e exigencia de app certificado. O collect-ranking
+  sonda o endpoint uma vez por dia (`ofertas_http_status`).
 
 ## Fluxo de token
 
@@ -142,7 +145,8 @@ na pratica; `token_store` grava local tambem.
 ```
 cd etl
 pip install -r requirements.txt
-python -m jobs.collect_market --max-per-cat 10
+python -m jobs.collect_ranking
+python -m jobs.collect_market --max-per-cat 10    # standby
 python -m jobs.collect_trends
 python -m jobs.discover_categories --max-depth 2
 python -m jobs.load_d1 --orcamento 90000          # --local <arquivo.sqlite> para testar
@@ -160,7 +164,9 @@ http://localhost:8000` em outro terminal.
 
 ```
 R2
-  market_offers/date=YYYY-MM-DD/snapshot-<epoch>.parquet   1 linha = oferta (categoria x produto x seller)
+  ranking/date=.../snapshot-*.parquet                      1 linha = categoria x posicao (PRODUCT, USER_PRODUCT e ITEM)
+  products/date=.../snapshot-*.parquet                     1 linha = produto de catalogo unico no dia
+  market_offers/date=YYYY-MM-DD/snapshot-<epoch>.parquet   1 linha = oferta (categoria x produto x seller); parado em 02/11/2026
   trends/date=.../snapshot-*.parquet
   state/tokens.json, leaves.json, highlights_404.json, category_names.json
   state/job_status/<job>_latest.json + history/

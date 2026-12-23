@@ -1,5 +1,11 @@
 name: collect-market
 
+# STANDBY desde 2026-12-23: /products/{id}/items da 403 (PolicyAgent) em toda
+# chamada desde 23/11/2026 e a coleta terminava vazia todo dia. O ranking segue no
+# collect-ranking, que sonda o endpoint uma vez por dia (ofertas_http_status).
+# Para religar: descomentar o schedule num horario diferente do collect-ranking e
+# `gh workflow enable collect-market`.
+#
 # Reativado em 2026-12-06 so para a serie historica de mercado (ofertas por
 # categoria). Os jobs de cliente (monitor, repricer, optimize, history) seguem
 # desligados - ver o cabecalho deles.
@@ -10,8 +16,8 @@ name: collect-market
 # single-use), mas o repo e publico, os minutos do Actions sao gratis, e um
 # buraco na serie historica custa mais que uma execucao longa.
 on:
-  schedule:
-    - cron: "0 3 * * *"
+  # schedule:
+  #   - cron: "0 3 * * *"
   workflow_dispatch:
     inputs:
       enrich:
