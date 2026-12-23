@@ -1,0 +1,11 @@
+# A imagem do Container leva so o pipeline. Lista do que entra, nao do que sai:
+# etl/ tem config/, data/ e state_* locais, que nao podem ir para a imagem.
+*
+!jobs/
+!services/
+!storage/
+!src/
+!d1/
+!requirements.txt
+**/__pycache__
+src/webhook.py

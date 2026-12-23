@@ -13,15 +13,19 @@ preço, MDP, painel do cliente) foi desligado em 02/11/2026 e está em `legado/`
 Não evoluir esse código. A tag `produto-repricer-v1` guarda o estado em que ele
 rodava inteiro.
 
-**Plano gratuito é requisito.** Todo desenho tem que caber no free tier de GitHub
-Actions, R2 e D1. Antes de propor algo, conferir os limites atuais na documentação
-e medir o volume real contra eles.
+**Teto de custo: US$ 5/mês.** Desde 23/12/2026 a conta tem o Workers Paid; todo desenho
+tem que caber no incluído dele (e no gratuito do GitHub Actions), sem excedente. O
+limite de gasto da Cloudflare (US$ 1 além do incluído, com aviso a US$ 0,50) só cobre
+Workers e Durable Objects: Containers, D1, R2, KV, Queues e Workers AI precisam de teto
+no próprio desenho. Antes de propor algo, conferir os limites atuais na documentação e
+medir o volume real contra eles.
 
 ## Stack
 
 - Python 3.12, com cwd sempre em `etl/` (imports relativos a essa pasta)
 - polars (Parquet sem pyarrow), httpx, boto3 → R2, sqlite3/REST → D1
-- GitHub Actions para todo o agendamento
+- Cloudflare Workers + Containers para o agendamento dos jobs (`cloudflare/etl`),
+  publicado pelo GitHub Actions (`deploy-cloudflare`)
 - FastAPI + uvicorn só para reautorizar o OAuth (`requirements-oauth.txt`)
 - Streamlit no `admin/` (painel de operação)
 
@@ -62,19 +66,38 @@ etl/
   tests/
   requirements.txt          so o pipeline
   requirements-oauth.txt    + fastapi/uvicorn
+cloudflare/etl/              Worker orus-etl: crons + containers ColetaML (lite) e CargaD1 (basic)
+arquitetura/                 diagrama da arquitetura (.drawio e .drawio.svg)
 admin/                      Streamlit de ops: runs, snapshots, config, notificacoes, data health
 legado/                     produto de repricer arquivado (ver legado/README.md)
 ```
 
 ## Workflows
 
+Os jobs rodam no cron do Worker `orus-etl` (Cloudflare), um container por execucao:
+
+| cron (UTC) | job | container |
+|---|---|---|
+| `0 3 * * *` | collect_ranking (~8 min) | ColetaML, lite |
+| `20 3 * * *` | collect_trends | ColetaML, lite |
+| `40 3 * * 1` | discover_categories --max-depth 2 | ColetaML, lite |
+| `30 5 * * *` | load_d1 --orcamento 90000 | CargaD1, basic |
+
+O cron do Worker tem 15 min de relogio: job do ML que passe disso precisa ser
+quebrado. Execucao manual: `POST /run/<job>` no `orus-etl` com o header `x-chave`
+(`ETL_RUN_KEY` no `.env` e nos secrets). O `ColetaML` usa um unico Durable Object
+("ml") e recusa um segundo job enquanto um roda.
+
+GitHub Actions:
+
 | cron (UTC) | workflow | estado |
 |---|---|---|
-| `0 3 * * *` | collect-ranking | ativo; ~12 min, timeout 45 |
+| push na main | deploy-cloudflare | testes + `wrangler deploy` do `orus-etl` e dos segredos |
+| (manual) | collect-ranking | contingencia, so com o Worker fora do ar |
 | (sem cron) | collect-market | standby desde 23/12/2026: 403 em `/items` (cron comentado + disabled na API) |
-| `15 3 * * *` | collect-trends | ativo |
-| `30 3 * * 1` | discover-categories | ativo |
-| `30 5 * * *` | load-d1 | ativo; orcamento 90 mil escritas |
+| (manual) | collect-trends | contingencia |
+| (manual) | discover-categories | contingencia |
+| (manual) | load-d1 | contingencia; orcamento 90 mil escritas |
 | `0 4 * * *` | check-data-health | desligado (cron comentado + disabled na API) |
 | push/PR | tests | ativo |
 
@@ -82,7 +105,8 @@ Todo workflow que toca o token do ML usa `concurrency: <nome>` com
 `cancel-in-progress: false`: o **refresh_token e single-use**, e dois runs
 renovando ao mesmo tempo quebram um ao outro. O `load-d1` nao toca no token.
 
-Secrets: `ML_APP_ID`, `ML_CLIENT_SECRET`, `ML_REDIRECT_URI`, `ML_WEBHOOK_SECRET`,
+Secrets: `CLOUDFLARE_API_TOKEN` (so deploy: Workers Scripts, Containers, Account
+Settings Read), `CLOUDFLARE_ACCOUNT_ID`, `ETL_RUN_KEY`, `ML_APP_ID`, `ML_CLIENT_SECRET`, `ML_REDIRECT_URI`, `ML_WEBHOOK_SECRET`,
 `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`,
 `D1_API_TOKEN`, `D1_ACCOUNT_ID`, `D1_DATABASE_ID`, e `SMTP_*`/`NOTIFY_EMAILS` para
 o health check.
@@ -186,6 +210,7 @@ D1 (orus-market)
 - Nao mascarar IP para contornar o PolicyAgent: risco de banir o app.
 - Nao chamar `/products/{id}/items` em produto com `parent_id`.
 - Nao podar categoria que da 404 em `/highlights`.
-- Nao rodar dois jobs que tocam token ao mesmo tempo.
+- Nao rodar dois jobs que tocam token ao mesmo tempo, nem disparar um workflow de
+  coleta do Actions com o `orus-etl` ativo.
 - Nao carregar o D1 fora de ordem cronologica nem sem orcamento.
 - Nao evoluir o codigo de `legado/`.

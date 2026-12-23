@@ -66,6 +66,10 @@ Fica de fora, de propósito:
 
 ## Arquitetura
 
+![Arquitetura do Orus na Cloudflare](arquitetura/orus-cloudflare.drawio.svg)
+
+O diagrama editável está em [`arquitetura/orus-cloudflare.drawio`](arquitetura/orus-cloudflare.drawio) (draw.io / diagrams.net). O fluxograma abaixo é o do pipeline de dados.
+
 ```mermaid
 flowchart LR
     subgraph ML["API do Mercado Livre"]
@@ -114,13 +118,34 @@ idempotente e cada dia aponta para o Parquet de origem. O modelo do D1 (grão,
 chaves, SCD2, guard rails de qualidade e números medidos) está em
 [`etl/d1/README.md`](etl/d1/README.md).
 
+Desde 23/12/2026 os jobs rodam no Worker `orus-etl`, em Containers da Cloudflare
+([`cloudflare/etl`](cloudflare/etl)). O workflow `deploy-cloudflare` publica a cada push
+na `main` que mexa no ETL, depois dos testes. Os workflows de coleta do Actions ficam
+só para execução manual, com o Worker fora do ar.
+
+| cron (UTC) | job | container | o que faz |
+|---|---|---|---|
+| `0 3 * * *` | collect_ranking | ColetaML (lite) | ranking de mais vendidos + ficha dos produtos → R2 |
+| `20 3 * * *` | collect_trends | ColetaML (lite) | buscas em alta → R2 |
+| `40 3 * * 1` | discover_categories | ColetaML (lite) | categorias-folha em `state/leaves.json` |
+| `30 5 * * *` | load_d1 | CargaD1 (basic) | R2 → D1, com orçamento de escrita |
+
+O `ColetaML` tem uma instância só, então dois jobs que tocam o token do ML nunca
+rodam juntos. Cada container sobe, roda um job e sai. Medido em 23/12: a coleta de
+ranking leva 8 min, com pico de 101 MB de memória e 6 s de CPU. Tudo cabe no incluído
+do Workers Paid (US$ 5/mês), com limite de gasto de US$ 1 além disso em Workers e
+Durable Objects.
+
+Workflows do GitHub Actions:
+
 | cron (UTC) | workflow | o que faz | estado |
 |---|---|---|---|
-| `0 3 * * *` | collect-ranking | ranking de mais vendidos + ficha dos produtos → R2 | ativo |
+| em push na main | deploy-cloudflare | testes + `wrangler deploy` do `orus-etl` | ativo |
+| (manual) | collect-ranking | ranking de mais vendidos + ficha dos produtos → R2 | contingência |
 | (sem cron) | collect-market | bestsellers + ofertas + reputação de seller → R2 | standby (403) |
-| `15 3 * * *` | collect-trends | buscas em alta no site → R2 | ativo |
-| `30 3 * * 1` | discover-categories | atualiza as categorias-folha em `state/leaves.json` | ativo |
-| `30 5 * * *` | load-d1 | R2 → D1, com orçamento de escrita | ativo |
+| (manual) | collect-trends | buscas em alta no site → R2 | contingência |
+| (manual) | discover-categories | atualiza as categorias-folha em `state/leaves.json` | contingência |
+| (manual) | load-d1 | R2 → D1, com orçamento de escrita | contingência |
 | `0 4 * * *` | check-data-health | idade e saúde dos datasets, e-mail se `red` | desligado |
 | em push/PR | tests | pytest de `etl/` | ativo |
 

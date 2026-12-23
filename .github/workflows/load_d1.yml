@@ -5,9 +5,14 @@ name: load-d1
 # Nao toca no token do ML, entao nao disputa refresh_token com a coleta.
 # O orcamento de 90 mil escritas deixa folga dentro da cota gratuita de 100 mil
 # por dia; o backfill do historico anda uns 4 dias por execucao.
+# Desde 2026-12-23 este job roda no cron do Worker orus-etl (cloudflare/etl), em
+# Container. O schedule daqui foi comentado para os dois nunca rodarem juntos:
+# jobs que tocam o token do ML quebram um ao outro (refresh_token single-use).
+# O workflow_dispatch fica como contingencia: so dispare com o Worker fora do ar.
+#
 on:
-  schedule:
-    - cron: "30 5 * * *"
+  # schedule:
+  #   - cron: "30 5 * * *"
   workflow_dispatch:
     inputs:
       orcamento:

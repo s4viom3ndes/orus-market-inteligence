@@ -1,0 +1,34 @@
+{
+  // Pipeline de ETL em Containers. Publicado pelo workflow deploy-cloudflare.
+  "name": "orus-etl",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "triggers": {
+    "crons": ["0 3 * * *", "20 3 * * *", "40 3 * * 1", "30 5 * * *"]
+  },
+  // Politica durable_object: o tamanho da instancia vai no start() (src/index.js),
+  // e cada classe usa um unico nome de Durable Object ("ml", "d1"), entao nunca ha
+  // mais de uma instancia de cada.
+  "containers": [
+    {
+      "class_name": "ColetaML",
+      "scheduling_policy": "durable_object",
+      "images": { "base": { "dockerfile": "./Dockerfile", "build_context": "../../etl" } }
+    },
+    {
+      "class_name": "CargaD1",
+      "scheduling_policy": "durable_object",
+      "images": { "base": { "dockerfile": "./Dockerfile", "build_context": "../../etl" } }
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      { "name": "COLETA_ML", "class_name": "ColetaML" },
+      { "name": "CARGA_D1", "class_name": "CargaD1" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ColetaML", "CargaD1"] }]
+}

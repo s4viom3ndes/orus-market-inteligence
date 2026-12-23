@@ -3,9 +3,14 @@ name: collect-ranking
 # Ranking de mais vendidos + ficha dos produtos. Ocupa o horario do
 # collect-market, em standby desde 2026-12-23 porque /products/{id}/items da 403.
 # Ao religar o collect-market, mudar um dos dois horarios: ambos tocam o token.
+# Desde 2026-12-23 este job roda no cron do Worker orus-etl (cloudflare/etl), em
+# Container. O schedule daqui foi comentado para os dois nunca rodarem juntos:
+# jobs que tocam o token do ML quebram um ao outro (refresh_token single-use).
+# O workflow_dispatch fica como contingencia: so dispare com o Worker fora do ar.
+#
 on:
-  schedule:
-    - cron: "0 3 * * *"
+  # schedule:
+  #   - cron: "0 3 * * *"
   workflow_dispatch: {}
 
 concurrency:
