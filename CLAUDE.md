@@ -38,7 +38,7 @@ etl/
     collect_market.py       bestsellers + ofertas + reputacao de seller -> R2 (standby)
     collect_trends.py       buscas em alta -> R2
     discover_categories.py  categorias-folha -> state/leaves.json
-    load_d1.py              R2 -> D1, cronologico, com orcamento de escrita
+    load_d1.py              R2 -> D1, cronologico, com orcamento: ofertas e depois ranking/fichas/tendencias
     check_data_health.py    idade/saude dos datasets, email se red (workflow desligado)
     test_email.py           CLI para testar SMTP
   services/
@@ -52,6 +52,7 @@ etl/
     data_health.py          metricas green/yellow/red por dataset
     job_status.py           context manager track() -> state/job_status/
     d1_loader.py            snapshot -> tabelas do D1, escritas calculadas antes
+    mercado_loader.py       ranking, fichas e buscas em alta -> D1 (lido pela aplicacao)
     email_notifier.py       SMTP + destinatarios extras via NOTIFY_EMAILS
   storage/
     r2.py                   cliente boto3
@@ -215,6 +216,7 @@ R2
 D1 (orus-market)
   offer_daily, product_daily, product_category_daily, item, product, seller,
   seller_status (SCD2), category, enum_value, load_run
+  ranking_daily, market_product, trend_daily, mercado_load   (mercado da aplicacao, 0002)
 ```
 
 ## Nao fazer

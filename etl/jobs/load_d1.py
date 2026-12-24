@@ -1,4 +1,5 @@
-"""Carrega os snapshots de market_offers do R2 no D1, em ordem cronologica.
+"""Carrega os snapshots de market_offers do R2 no D1, em ordem cronologica, e depois o
+mercado para a aplicacao (ranking, fichas e buscas em alta; ver services/mercado_loader.py).
 
 Roda depois do collect-market. Cada execucao carrega o dia mais antigo ainda
 nao carregado, depois o seguinte, ate acabar o que falta ou o orcamento de
@@ -27,6 +28,7 @@ import re
 import polars as pl
 
 from services.d1_loader import carregar
+from services.mercado_loader import DATASETS, carregar_dia
 from services.job_status import track
 from src.config import R2_BUCKET
 from storage.d1 import apply_migrations, get_d1
@@ -39,12 +41,12 @@ PREFIXO = "market_offers/"
 COTA_DIARIA = 100_000
 
 
-def snapshots_por_dia() -> dict[int, dict]:
+def snapshots_por_dia(prefixo: str = PREFIXO) -> dict[int, dict]:
     """{yyyymmdd: objeto do R2} escolhendo o maior snapshot de cada dia."""
     from storage.r2 import get_client
     pag = get_client().get_paginator("list_objects_v2")
     escolhido: dict[int, dict] = {}
-    for page in pag.paginate(Bucket=R2_BUCKET, Prefix=PREFIXO):
+    for page in pag.paginate(Bucket=R2_BUCKET, Prefix=prefixo):
         for o in page.get("Contents", []):
             m = re.search(r"date=(\d{4})-(\d{2})-(\d{2})/snapshot-(\d+)\.parquet$", o["Key"])
             if not m:
@@ -97,7 +99,25 @@ def main():
             previstas_total += r.escritas_previstas
             carregados.append(dia)
 
+        # Segunda fase: mercado para a aplicacao (ranking, fichas, buscas em alta), com o que
+        # sobrou do orcamento. Cada dataset vai do dia mais antigo pendente para o mais novo.
+        mercado: dict[str, int] = {}
+        feitos_m = {(r["dataset"], r["captured_date"]) for r in db.execute("SELECT dataset, captured_date FROM mercado_load")}
+        for dataset in DATASETS:
+            disp = snapshots_por_dia(f"{dataset}/")
+            for dia in sorted(d for d in disp if (dataset, d) not in feitos_m):
+                obj = disp[dia]
+                df = pl.read_parquet(io.BytesIO(download_bytes(obj["Key"])))
+                r = carregar_dia(db, dataset, df, dia, obj["Key"], nomes, orcamento=restante)
+                if not r.carregado:
+                    log.info("mercado %s parando em %s: %s", dataset, dia, r.motivo)
+                    break
+                restante -= r.escritas_previstas
+                previstas_total += r.escritas_previstas
+                mercado[dataset] = mercado.get(dataset, 0) + 1
+
         job["counts"] = {
+            "mercado_dias": mercado,
             "dias_carregados": len(carregados),
             "dias_pendentes": len(pendentes) - len(carregados),
             "escritas_previstas": previstas_total,

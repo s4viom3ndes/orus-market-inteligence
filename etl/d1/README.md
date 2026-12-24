@@ -319,3 +319,23 @@ então os dois caminhos convivem.
   horário de São Paulo. A coleta começa às 03:00 UTC, meia-noite em Brasília, então
   bate com o dia BRT. Já `snapshot_captured_at` em `load_run` é epoch, e os
   workflows agendam em UTC: é a mistura de fusos que o CLAUDE.md já aponta.
+
+## Mercado para a aplicação (migration 0002)
+
+O `load_d1` tem uma segunda fase, depois das ofertas: carrega os datasets `ranking/`,
+`products/` e `trends/` do R2, um dia por vez e do mais antigo para o mais novo, com o que
+sobrou do orçamento de escrita (`services/mercado_loader.py`). A aplicação (repositório privado
+`orus-api`) lê essas tabelas pelo binding `MERCADO` do gateway, do orus-insights e do orus-sync,
+para as telas de Concorrência, Ranking, Tendências, a posição no ranking da visão geral e a
+comparação de título, ficha e fotos com os líderes da categoria (otimização de margem e análise
+da IA).
+
+| Tabela | Linha | Escritas |
+|---|---|---|
+| `ranking_daily` | categoria × dia × posição (`ml_id` = produto de catálogo, anúncio próprio ou anúncio) | uma por posição |
+| `market_product` | ficha mais recente de cada produto de catálogo do ranking | só quando a ficha muda (upsert com `WHERE`) |
+| `trend_daily` | busca em alta por escopo (`site` ou categoria) × dia × posição | uma por termo |
+| `mercado_load` | controle: dataset × dia carregado | uma por dia |
+
+Os nomes de categoria do ranking vão para a tabela `category` que já existia, a partir do
+`state/category_names.json`.
