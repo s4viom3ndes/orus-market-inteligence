@@ -175,7 +175,8 @@ export default {
     if (req.method === "POST" && url.pathname === "/parar") {
       return Response.json(await emTodos(env, (s) => s.parar("pedido manual ou vigia externo")));
     }
-    const m = url.pathname.match(/^\/run\/([a-z_]+)$/);
+    // digito no nome: load_d1
+    const m = url.pathname.match(/^\/run\/([a-z0-9_]+)$/);
     if (req.method === "POST" && m) {
       try {
         return Response.json(await despachar(env, m[1], url.searchParams.get("args")));
