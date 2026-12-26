@@ -90,6 +90,10 @@ quebrado. Execucao manual: `POST /run/<job>` no `orus-etl` com o header `x-chave
 ("ml") e recusa um segundo job enquanto um roda. Rotas protegidas: `POST /run/<job>`,
 `GET /status`, `POST /parar`.
 
+A entrada `Leitura` (`estado()`, por service binding, sem URL) entrega ao painel de operacao o
+ultimo status de cada job, a agenda e o estado dos containers. E so leitura, com lista fechada de
+campos: nao expor nela o resto do R2, onde fica `state/tokens.json`.
+
 Nenhum container fica ligado esquecido. Cada trava funciona sozinha:
 
 1. `timeout` do Linux dentro do container: SIGTERM no prazo do job, SIGKILL 20 s depois.

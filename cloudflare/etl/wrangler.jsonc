@@ -30,5 +30,7 @@
       { "name": "CARGA_D1", "class_name": "CargaD1" }
     ]
   },
+  // So a entrada Leitura usa, para ler state/job_status/. Os jobs seguem com a chave S3 do R2.
+  "r2_buckets": [{ "binding": "ESTADO", "bucket_name": "orus-github-actions" }],
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ColetaML", "CargaD1"] }]
 }

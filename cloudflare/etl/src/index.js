@@ -15,7 +15,7 @@
 //   4. vigia externo no GitHub Actions (workflow vigia-cloudflare): GET /status e,
 //      se algo estiver ligado fora de hora, POST /parar e falha o workflow.
 //   + inactivity timeout curto: se o Durable Object ficar ocioso, o container para.
-import { DurableObject } from "cloudflare:workers";
+import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 
 // Horarios em UTC. Os jobs do ML ficam 20 min separados: o ranking leva ~8 min e
 // o limite de um cron e 15 min de relogio. `limite` e o prazo do job em segundos.
@@ -157,6 +157,45 @@ async function emTodos(env, fn) {
     }
   }
   return out;
+}
+
+// Contagens que o painel mostra. Lista fechada: campo novo no status nao vaza sozinho.
+const CONTAGENS = [
+  "categories_ok", "categories_sem_ranking", "categories_falha", "rows", "products", "products_falha",
+  "ofertas_http_status", "leaves", "escritas_previstas", "escritas_medidas",
+];
+
+function resumirStatus(s) {
+  const counts = {};
+  for (const k of CONTAGENS) if (typeof s?.counts?.[k] === "number") counts[k] = s.counts[k];
+  return {
+    inicio: s?.started_at_iso ?? null,
+    fim: s?.finished_at_iso ?? null,
+    duracao_s: typeof s?.duration_sec === "number" ? s.duration_sec : null,
+    status: s?.status ?? null,
+    erro: s?.error ? String(s.error).slice(0, 300) : null,
+    counts,
+  };
+}
+
+// Leitura do pipeline para o painel de operacao, por service binding (sem URL publica). So
+// consulta: nao dispara nem para job, e do R2 so sai o resumo de state/job_status/, nunca o
+// resto do bucket (state/tokens.json mora la) nem o traceback.
+export class Leitura extends WorkerEntrypoint {
+  async estado() {
+    const jobs = await Promise.all(
+      Object.entries(AGENDA).map(async ([cron, { job, limite }]) => {
+        const base = { job, cron, limite_s: limite };
+        try {
+          const o = await this.env.ESTADO.get(`state/job_status/${job}_latest.json`);
+          return { ...base, ultima: o ? resumirStatus(await o.json()) : null };
+        } catch (e) {
+          return { ...base, ultima: null, falha_leitura: String(e).slice(0, 200) };
+        }
+      }),
+    );
+    return { jobs, containers: await emTodos(this.env, (s) => s.status()) };
+  }
 }
 
 export default {
